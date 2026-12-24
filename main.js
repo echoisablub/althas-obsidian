@@ -1504,7 +1504,7 @@ const PUBLIC_TYPES = new Set(['npc', 'location', 'nation', 'event', 'lore', 'que
 const TYPE_INFO = {
   npc: { icon: 'user', label: 'NPC' }, pc: { icon: 'drama', label: 'Player character' }, nation: { icon: 'flag', label: 'Nation' },
   location: { icon: 'map-pin', label: 'Place' }, event: { icon: 'calendar-days', label: 'Event' }, session: { icon: 'dices', label: 'Session' },
-  quest: { icon: 'compass', label: 'Quest' }, item: { icon: 'gem', label: 'Item' }, lore: { icon: 'scroll-text', label: 'Lore' },
+  quest: { icon: 'compass', label: 'Quest' }, item: { icon: 'gem', label: 'Loot' }, lore: { icon: 'scroll-text', label: 'Lore' },
   rumor: { icon: 'message-circle-question', label: 'Rumor' }, favour: { icon: 'handshake', label: 'Favour' }, contact: { icon: 'contact', label: 'Contact' },
   countdown: { icon: 'hourglass', label: 'Countdown' }, live: { icon: 'zap', label: 'Live notes' },
 };
@@ -1529,7 +1529,7 @@ const KINDS_NEW = {
   npc: { label: 'Person (NPC)', icon: 'user', shared: '03 World/NPCs', fm: (n) => ({ type: 'npc', portrait: '', faction: [], location: '', role: '', attitude: 'neutral', status: 'alive', secret: false }), body: '## What the party knows\n- \n\n## Notes\n- \n' },
   location: { label: 'Place', icon: 'map-pin', shared: '03 World/Locations', fm: () => ({ type: 'location', nation: '', region: '', kind: '', visited: false, secret: false }), body: '## What it is like\n- \n\n## Visits\n' },
   quest: { label: 'Quest / lead', icon: 'compass', shared: '04 Quests & Plans/Quests', fm: () => ({ type: 'quest', status: 'open', giver: '', faction: [], reward: '', started: today(), secret: false }), body: '## What we know\n- \n\n## Progress\n' },
-  item: { label: 'Item', icon: 'gem', shared: '04 Quests & Plans/Items', fm: () => ({ type: 'item', holder: '', value: '', secret: false }), body: '## What it does\n- \n' },
+  item: { label: 'Loot / item', icon: 'gem', shared: '04 Quests & Plans/Loot', fm: () => ({ type: 'item', holder: '', found_in: '', found_at: '', value: '', secret: false }), body: '## Where we got it\n- \n\n## What we know about it\n- \n\n## Who carries it\n- \n' },
   event: { label: 'Event (with date)', icon: 'calendar-days', shared: '03 World/Events', date: true, fm: (n, d) => ({ type: 'event', 'fc-calendar': 'Althas', 'fc-date': d, 'fc-end': d, 'fc-category': 'events', 'fc-display-name': n, importance: 'medium', secret: false }), body: '## What happened\n- \n' },
   lore: { label: 'Lore / history', icon: 'scroll-text', shared: '03 World/Lore', fm: () => ({ type: 'lore', secret: false }), body: '' },
   rumor: { label: 'Rumor (private)', icon: 'message-circle-question', priv: 'Rumors', fm: () => ({ type: 'rumor', source: '', about: [], heard_in: '', heard_on: today(), truth: 'unknown', value: '', sold_to: [] }), body: '' },
@@ -1732,7 +1732,7 @@ class Companion {
         break;
       }
       case 'quest': this.badge(top, fm.status); add('Given by', fm.giver); add('Faction', fm.faction); add('Reward', fm.reward); break;
-      case 'item': add('Owner', fm.owner || fm.holder); add('Value', fm.value); break;
+      case 'item': if (fm.holder) this.badge(top, 'carried', 'good'); else this.badge(top, 'nobody carries it', 'warn'); add('Carried by', fm.holder || fm.owner); add('Got it in', fm.found_in); add('Found at', fm.found_at); add('Worth', fm.value); break;
       case 'rumor': this.badge(top, fm.truth === 'unknown' ? 'unverified' : fm.truth, fm.truth === 'unknown' ? 'warn' : undefined); add('Source', fm.source); add('About', fm.about); add('Heard in', fm.heard_in); add('Worth', fm.value); add('Sold to', fm.sold_to); break;
       case 'favour': {
         const mine = /they owe/i.test(fm.direction || '');
@@ -1993,6 +1993,8 @@ class Companion {
     const lineFor = (arr, name) => (arr || []).filter((l) => linksIn(l).includes(name)).map((l) => { const own = new RegExp('^\\s*\\[\\[' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\|[^\\]]*)?\\]\\]\\s*[:–—-]?\\s*'); return l.replace(own, '').replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2').replace(/\[\[([^\]]+)\]\]/g, '$1'); }).join(' · ');
     for (const n of npcs) await touch(n, this.join(shared, '03 World/NPCs'), ['type: npc', 'portrait: ', 'faction: []', 'location: ' + (places[0] ? `"[[${places[0]}]]"` : ''), 'role: ', 'attitude: neutral', 'status: alive', `first_seen: "${slink}"`, 'secret: false', 'tags:', '  - npc'], 'What the party knows', lineFor(L.people, n));
     for (const n of places) { const f = await touch(n, this.join(shared, '03 World/Locations'), ['type: location', 'nation: ', 'region: ', 'kind: ', 'visited: true', 'secret: false', 'tags:', '  - location'], 'Visits', lineFor(L.places, n)); if (f) await this.app.fileManager.processFrontMatter(f, (fm) => { if (fm.type === 'location') fm.visited = true; }); }
+    const loot = [...new Set((L.loot || []).flatMap(linksIn))].filter((n) => { const f = this.resolve(n, spath); return !f || (this.fm(f) || {}).type === 'item' || !f; });
+    for (const n of loot) await touch(n, this.join(shared, '04 Quests & Plans/Loot'), ['type: item', 'holder: ', `found_in: "${slink}"`, 'found_at: ' + (places[0] ? `"[[${places[0]}]]"` : ''), 'value: ', 'secret: false', 'tags:', '  - loot'], 'Where we got it', lineFor(L.loot, n));
     for (const n of quests) await touch(n, this.join(shared, '04 Quests & Plans/Quests'), ['type: quest', 'status: open', 'giver: ', 'faction: []', 'reward: ', `started: ${today()}`, 'secret: false', 'tags:', '  - quest'], 'Progress', lineFor(L.leads, n));
     // --- questions & quotes
     const qf = this.files().find((f) => f.basename === 'Open Questions');
