@@ -136,11 +136,18 @@ class Companion {
     const refresh = () => this.queueHeaders();
     p.registerEvent(this.app.workspace.on('layout-change', refresh));
     p.registerEvent(this.app.workspace.on('active-leaf-change', refresh));
-    p.registerEvent(this.app.workspace.on('file-open', refresh));
+    p.registerEvent(this.app.workspace.on('file-open', (f) => { refresh(); this.readingView(f).catch(console.error); }));
     p.registerEvent(this.app.metadataCache.on('changed', refresh));
     p.registerInterval(window.setInterval(() => { this.applyHeaders(true); this.cardIcons(document.body); }, 1500));
     p.register(() => document.querySelectorAll('.alt-header').forEach((e) => e.remove()));
     refresh();
+  }
+  // finished pages (dashboards, map, chronicle, guides) open in reading view, so nobody sees raw code; the pencil still switches to editing
+  async readingView(f) {
+    if (!f || f.extension !== 'md' || this.s.readPages === false) return; const v = this.app.workspace.getActiveViewOfType && this.app.workspace.getActiveViewOfType(obsidian.MarkdownView); if (!v || v.file !== f || !v.leaf) return;
+    const fm = this.fm(f) || {}, page = !this.isTemplate(f) && (asList(fm.cssclasses).includes('dashboard') || fm.chronicle || ['wiki-home', 'readme', 'setup', 'credits'].includes(fm.type)), leaf = v.leaf, st = leaf.getViewState(), mode = st.state && st.state.mode;
+    const to = page && mode === 'source' ? 'preview' : !page && leaf._altRead && mode === 'preview' ? 'source' : null; leaf._altRead = page ? leaf._altRead || to === 'preview' : false; if (!to) return;
+    st.state.mode = to; await leaf.setViewState(st, { focus: true });
   }
   queueHeaders() { clearTimeout(this._hT); this._hT = setTimeout(() => this.applyHeaders(false), 60); }
   applyHeaders(onlyMissing) {

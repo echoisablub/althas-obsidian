@@ -1528,6 +1528,7 @@ class AlthasMapSettingTab extends PluginSettingTab {
     c.createEl('h3', { text: 'Automation' });
     const tog = (key, name, desc) => new Setting(c).setName(name).setDesc(desc).addToggle((t) => t.setValue(this.plugin.settings[key] !== false).onChange(async (v) => { this.plugin.settings[key] = v; await this.plugin.saveSettings(); if (key === 'headers') this.plugin.companion.applyHeaders(false); }));
     tog('headers', 'Pretty note headers', 'Header with portrait, badges and links on NPC, place, nation, session, quest … notes.');
+    tog('readPages', 'Open finished pages for reading', 'Home pages, map, chronicle, cards … open in reading view. The pencil at the top right switches to editing.');
     tog('moods', 'Nation moods', 'Notes take the colour of their nation, with a little snow, sparks, leaves … on the picture.');
     tog('fog', 'Fog on the map', 'Hides places nobody has been to yet. Only changes your own view.');
     tog('autoPublishFlags', 'Put new world notes on the website', 'NPCs, places, nations, events, lore, quests and items in Shared get dg-publish automatically – unless they have secret: true. Sessions and anything in Secrets / your private folder never.');

@@ -1528,6 +1528,7 @@ class AlthasMapSettingTab extends PluginSettingTab {
     c.createEl('h3', { text: 'Automation' });
     const tog = (key, name, desc) => new Setting(c).setName(name).setDesc(desc).addToggle((t) => t.setValue(this.plugin.settings[key] !== false).onChange(async (v) => { this.plugin.settings[key] = v; await this.plugin.saveSettings(); if (key === 'headers') this.plugin.companion.applyHeaders(false); }));
     tog('headers', 'Pretty note headers', 'Header with portrait, badges and links on NPC, place, nation, session, quest … notes.');
+    tog('readPages', 'Open finished pages for reading', 'Home pages, map, chronicle, cards … open in reading view. The pencil at the top right switches to editing.');
     tog('moods', 'Nation moods', 'Notes take the colour of their nation, with a little snow, sparks, leaves … on the picture.');
     tog('fog', 'Fog on the map', 'Hides places nobody has been to yet. Only changes your own view.');
     tog('autoPublishFlags', 'Put new world notes on the website', 'NPCs, places, nations, events, lore, quests and items in Shared get dg-publish automatically – unless they have secret: true. Sessions and anything in Secrets / your private folder never.');
@@ -1679,11 +1680,18 @@ class Companion {
     const refresh = () => this.queueHeaders();
     p.registerEvent(this.app.workspace.on('layout-change', refresh));
     p.registerEvent(this.app.workspace.on('active-leaf-change', refresh));
-    p.registerEvent(this.app.workspace.on('file-open', refresh));
+    p.registerEvent(this.app.workspace.on('file-open', (f) => { refresh(); this.readingView(f).catch(console.error); }));
     p.registerEvent(this.app.metadataCache.on('changed', refresh));
     p.registerInterval(window.setInterval(() => { this.applyHeaders(true); this.cardIcons(document.body); }, 1500));
     p.register(() => document.querySelectorAll('.alt-header').forEach((e) => e.remove()));
     refresh();
+  }
+  // finished pages (dashboards, map, chronicle, guides) open in reading view, so nobody sees raw code; the pencil still switches to editing
+  async readingView(f) {
+    if (!f || f.extension !== 'md' || this.s.readPages === false) return; const v = this.app.workspace.getActiveViewOfType && this.app.workspace.getActiveViewOfType(obsidian.MarkdownView); if (!v || v.file !== f || !v.leaf) return;
+    const fm = this.fm(f) || {}, page = !this.isTemplate(f) && (asList(fm.cssclasses).includes('dashboard') || fm.chronicle || ['wiki-home', 'readme', 'setup', 'credits'].includes(fm.type)), leaf = v.leaf, st = leaf.getViewState(), mode = st.state && st.state.mode;
+    const to = page && mode === 'source' ? 'preview' : !page && leaf._altRead && mode === 'preview' ? 'source' : null; leaf._altRead = page ? leaf._altRead || to === 'preview' : false; if (!to) return;
+    st.state.mode = to; await leaf.setViewState(st, { focus: true });
   }
   queueHeaders() { clearTimeout(this._hT); this._hT = setTimeout(() => this.applyHeaders(false), 60); }
   applyHeaders(onlyMissing) {
