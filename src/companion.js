@@ -8,7 +8,24 @@ const TYPE_INFO = {
   quest: { icon: 'compass', label: 'Quest' }, item: { icon: 'gem', label: 'Loot' }, lore: { icon: 'scroll-text', label: 'Lore' },
   rumor: { icon: 'message-circle-question', label: 'Rumor' }, favour: { icon: 'handshake', label: 'Favour' }, contact: { icon: 'contact', label: 'Contact' },
   countdown: { icon: 'hourglass', label: 'Countdown' }, live: { icon: 'zap', label: 'Live notes' },
+  party: { icon: 'users', label: 'Our party' }, frame: { icon: 'flag', label: 'Campaign frame' }, map: { icon: 'map', label: 'Map' },
+  index: { icon: 'library', label: 'Overview' }, 'wiki-home': { icon: 'book-open', label: 'Wiki' }, credits: { icon: 'image', label: 'Credits' },
+  readme: { icon: 'book-open', label: 'Guide' }, setup: { icon: 'book-open', label: 'Guide' }, tool: { icon: 'dices', label: 'Tool' },
+  secrets: { icon: 'lock', label: 'Spoilers' }, secret: { icon: 'lock', label: 'Secret' }, 'pc-private': { icon: 'drama', label: 'Private character notes' },
+  'pc-story': { icon: 'scroll-text', label: 'Backstory' }, reputation: { icon: 'scale', label: 'Standing' }, moodboard: { icon: 'image', label: 'Moodboard' },
+  'party-note': { icon: 'users', label: 'Private note' }, 'npc-private': { icon: 'user', label: 'Private contact' }, note: { icon: 'scroll-text', label: 'Note' },
 };
+const NO_HEADER = new Set(['home', 'briefing']); // these have their own big picture (althas-hero)
+// The picture a note gets when it has no `banner:` of its own. Names are files in Assets/Banners (without " Banner.jpg").
+const ART = {
+  npc: 'People', pc: 'The Party', party: 'The Party', session: ['Mapmaker', 'Campaign Start', 'Five Banners', 'Parlay Point', 'Moonlit Sea', 'Breakwater Sound'],
+  event: 'Armistice', lore: 'Chronicle', quest: 'Night Quay', item: 'Old Ledger', rumor: 'Night Quay', favour: 'Card Sharps', contact: 'Card Sharps',
+  countdown: 'Lightning Valley', live: 'Quotes', frame: 'Five Banners', map: 'Mapmaker', index: 'Chronicle', secrets: 'Alchemist', secret: 'Alchemist',
+  'pc-private': 'Beacon Heights', 'pc-story': 'Moonlit Sea', reputation: 'Council', moodboard: 'Nysa', 'party-note': 'The Party', 'npc-private': 'Card Sharps',
+  readme: 'Quiet Harbour', setup: 'Quiet Harbour', tool: 'Quiet Harbour', note: 'Moonlit Sea',
+};
+const ART_PLACE = [[/port|harbou?r|dock|town|city|settlement|village/, 'Roseport'], [/fort|keep|castle|outpost|tower/, 'Last Fortress'], [/mount|peak|height|hill/, 'Mount Arvold'], [/forest|wood/, 'Sempiternal Woods'],
+  [/lake|river/, 'Shimmerlake'], [/bay|cove|coast|headland/, 'Sunset Cove'], [/sea|ocean|sound/, 'Breakwater Sound'], [/isle|island/, 'Stonelayer Isle'], [/field|farm|plain/, 'Blessed Fields'], [/valley/, 'Lightning Valley'], [/ruin|temple|church|chapel/, 'Faintwatch']];
 const TONE = {
   alive: 'good', dead: 'bad', missing: 'warn', unknown: 'mute', captured: 'warn',
   friendly: 'good', allied: 'good', neutral: 'mute', wary: 'warn', unfriendly: 'warn', hostile: 'bad', enemy: 'bad',
@@ -128,8 +145,9 @@ class Companion {
     this.app.workspace.iterateAllLeaves((leaf) => {
       const v = leaf.view; if (!v || v.getViewType() !== 'markdown' || !v.file) return;
       const f = v.file, fm = this.fm(f);
-      const type = fm && TYPE_INFO[fm.type] && !this.isTemplate(f) ? fm.type : null;
-      const sig = type ? JSON.stringify(fm) + f.path : '';
+      const type = this.headerType(f, fm);
+      const title = type ? this.titleOf(f) : '';
+      const sig = type ? JSON.stringify(fm) + f.path + title : '';
       v.containerEl.toggleClass('alt-headed', !!type);
       if (type) v.containerEl.setAttr('data-alt-type', type); else v.containerEl.removeAttribute('data-alt-type');
       // the header shows the name, so the note's own "# Name" heading is hidden (it comes back while you edit that line)
@@ -137,8 +155,8 @@ class Companion {
       if (type) {
         const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
         const h1 = v.containerEl.querySelector('.markdown-preview-sizer h1');
-        if (h1 && norm(h1.textContent) === norm(f.basename)) { const blk = h1.closest('.markdown-preview-sizer > div') || h1; blk.addClass('alt-dup-title'); }
-        const line = [...v.containerEl.querySelectorAll('.cm-content > .HyperMD-header-1')].find((l) => norm(l.textContent.replace(/^#\s*/, '')) === norm(f.basename));
+        if (h1 && [norm(f.basename), norm(title)].includes(norm(h1.textContent))) { const blk = h1.closest('.markdown-preview-sizer > div') || h1; blk.addClass('alt-dup-title'); }
+        const line = [...v.containerEl.querySelectorAll('.cm-content > .HyperMD-header-1')].find((l) => [norm(f.basename), norm(title)].includes(norm(l.textContent.replace(/^#\s*/, ''))));
         if (line) line.addClass('alt-dup-title');
       }
       const hosts = [...v.containerEl.querySelectorAll('.cm-sizer, .markdown-preview-sizer')];
@@ -148,11 +166,9 @@ class Companion {
         if (old && old.dataset.sig === sig) continue;
         if (onlyMissing && old) continue;
         if (old) old.remove();
-        const hd = this.buildHeader(f, fm, type); hd.dataset.sig = sig;
-        const title = host.querySelector(':scope > .inline-title') || host.querySelector(':scope > .mod-header');
-        const anchor = host.querySelector(':scope > .metadata-container') || (title && title.nextElementSibling ? null : null);
-        if (title) title.insertAdjacentElement('afterend', hd); else host.prepend(hd);
-        void anchor;
+        const hd = this.buildHeader(f, fm || {}, type, title); hd.dataset.sig = sig;
+        const inl = host.querySelector(':scope > .inline-title') || host.querySelector(':scope > .mod-header');
+        if (inl) inl.insertAdjacentElement('afterend', hd); else host.prepend(hd);
       }
     });
   }
@@ -178,12 +194,35 @@ class Companion {
     for (const e of c.embeds || []) { if (new RegExp('\\|\\s*' + kind + '\\s*\\]\\]$').test(e.original)) { const t = this.app.metadataCache.getFirstLinkpathDest(e.link, f.path); if (t) return this.app.vault.getResourcePath(t); } }
     return null;
   }
-  buildHeader(f, fm, type) {
+  headerType(f, fm) {
+    if (this.isTemplate(f) || (fm && (fm['kanban-plugin'] || fm['excalidraw-plugin']))) return null;
+    const t = fm && fm.type; if (t && NO_HEADER.has(t)) return null;
+    if (t && Object.prototype.hasOwnProperty.call(TYPE_INFO, t)) return t;
+    const inside = (r) => r !== null && r !== '' && f.path.startsWith(r + '/');
+    return inside(this.sharedRoot()) || inside(this.privateRoot()) ? 'note' : null;
+  }
+  // a note with exactly one "# Heading" at its top uses that as its title, otherwise the file name
+  titleOf(f) {
+    const hs = ((this.app.metadataCache.getFileCache(f) || {}).headings || []); const h1 = hs.filter((x) => x.level === 1);
+    return h1.length === 1 && hs[0] === h1[0] ? h1[0].heading.replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/[*_`]/g, '') : f.basename;
+  }
+  art(name) { const x = this.app.metadataCache.getFirstLinkpathDest(name + ' Banner.jpg', ''); return x ? this.app.vault.getResourcePath(x) : null; }
+  bannerFor(f, fm, type) {
+    if (fm.banner === false || fm.banner === 'none') return null;
+    const own = this.imgFor(fm.banner, f.path) || this.embeddedImage(f, 'banner'); if (own) return own;
+    const via = { session: [fm.location], npc: [fm.location, ...asList(fm.faction)], contact: [fm.npc, ...asList(fm.faction)], countdown: [fm.nation] }[type] || [];
+    for (const l of via) { if (!l) continue; const g = this.resolve(l, f.path); const b = g && this.imgFor((this.fm(g) || {}).banner, g.path); if (b) return b; }
+    let a = ART[type];
+    if (type === 'location') { const k = String(fm.kind || '').toLowerCase(), hit = ART_PLACE.find(([re]) => re.test(k)); a = hit ? hit[1] : 'Campaign Start'; }
+    if (Array.isArray(a)) a = a[Math.abs(Number(fm.session) || 0) % a.length];
+    return (a && this.art(a)) || this.art('Althas');
+  }
+  buildHeader(f, fm, type, title) {
     const info = TYPE_INFO[type], from = f.path;
     const box = document.createElement('div'); box.className = `alt-header alt-type-${type}`;
     box.setAttr('contenteditable', 'false');
-    const banner = type === 'nation' ? (this.imgFor(fm.banner, from) || this.embeddedImage(f, 'banner')) : null;
-    if (banner) { const b = h('div', 'alt-banner', box); b.style.backgroundImage = `url("${banner}")`; }
+    const banner = this.bannerFor(f, fm, type);
+    if (banner) { box.addClass('has-banner'); const b = h('div', 'alt-banner', box); b.style.backgroundImage = `url("${banner}")`; }
     const main = h('div', 'alt-main', box);
     const portrait = ['npc', 'pc', 'contact'].includes(type) ? (this.imgFor(fm.portrait, from) || this.embeddedImage(f, 'portrait') || (type === 'contact' && fm.npc ? this.npcPortrait(fm.npc, from) : null)) : null;
     if (['npc', 'pc', 'contact'].includes(type)) {
@@ -194,7 +233,7 @@ class Companion {
     const body = h('div', 'alt-body', main);
     const top = h('div', 'alt-top', body);
     h('span', 'alt-kind', top, info.label);
-    h('div', 'alt-title', body, f.basename);
+    h('div', 'alt-title', body, title || f.basename);
     const pb = h('a', 'alt-props-btn', box, '@sliders-horizontal'); pb.title = 'Show / hide properties';
     pb.onclick = (e) => { e.preventDefault(); this.toggleProps(); };
     const sub = h('div', 'alt-sub', body);

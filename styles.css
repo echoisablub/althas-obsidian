@@ -353,3 +353,24 @@ body:not(.alt-show-props) .workspace-leaf-content[data-type="markdown"] .metadat
 .alt-tile-icon { top: 8px !important; right: 9px !important; }
 .alt-tile-icon .am-ico svg { width: 15px !important; height: 15px !important; }
 .alt-actions { margin-top: 0 !important; }
+
+/* ============ every note: big picture, title on top of it ============ */
+.alt-headed .internal-embed.image-embed[alt="banner"], .alt-headed .internal-embed.image-embed[alt="portrait"] { display: none; }
+.alt-header.has-banner { display: grid; grid-template-columns: minmax(0, 1fr); background: none; border-radius: 20px; margin-bottom: 1.4em; }
+.alt-header.has-banner::after { display: none; }
+.has-banner > .alt-banner { grid-area: 1 / 1; height: clamp(210px, 38cqi, 380px); border-radius: 20px; background-position: center; position: relative; overflow: hidden;
+  -webkit-mask-image: none; mask-image: none; box-shadow: 0 10px 32px rgba(0, 0, 0, .3); }
+.has-banner > .alt-banner::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(17, 17, 27, .05) 20%, rgba(17, 17, 27, .5) 58%, rgba(17, 17, 27, .93) 100%); }
+.has-banner > .alt-main { grid-area: 1 / 1; align-self: end; margin-top: 0 !important; z-index: 1; color: #fff; align-items: flex-end; }
+.has-banner .alt-title { color: #fff; font-size: clamp(1.7em, 5cqi, 2.8em); font-weight: 800; text-shadow: 0 2px 12px rgba(0, 0, 0, .65); }
+.has-banner .alt-sub, .has-banner .alt-summary { color: rgba(255, 255, 255, .86); text-shadow: 0 1px 4px rgba(0, 0, 0, .6); }
+.has-banner .alt-kind { text-shadow: 0 1px 4px rgba(0, 0, 0, .7); }
+.has-banner .alt-badge { background: rgba(17, 17, 27, .62); }
+.has-banner .alt-avatar { border-color: rgba(17, 17, 27, .8); }
+.has-banner .alt-icon { width: 52px; height: 52px; border-radius: 15px; background: rgba(17, 17, 27, .6); color: rgb(var(--alt-acc)); }
+.has-banner > .alt-grid { padding-top: 16px; padding-bottom: 6px; }
+.has-banner > .alt-nav { padding-top: 14px; }
+.has-banner > .alt-props-btn { z-index: 2; }
+.alt-type-secret, .alt-type-secrets { --alt-acc: var(--ctp-red, 243, 139, 168); }
+.alt-type-item, .alt-type-moodboard, .alt-type-pc-private, .alt-type-pc-story { --alt-acc: var(--ctp-pink, 245, 194, 231); }
+@container (max-width: 540px) { .has-banner .alt-icon { display: none; } .has-banner > .alt-main { align-items: flex-start; } }
