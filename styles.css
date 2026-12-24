@@ -536,7 +536,7 @@ button.alm-x { position: absolute; z-index: 4; right: -7px; top: -5px; width: 21
 .alt-headed .cm-line:not(.cm-active):has(> .internal-embed[alt="banner"]:only-of-type), .alt-h1-shown .cm-content > .HyperMD-header-1:not(.cm-active) + .cm-line:not(.cm-active):has(> br:only-child) { height: 0; line-height: 0; padding: 0; overflow: hidden; }
 
 /* ============ tidy ============ */
-.alt-tidy .workspace-ribbon.mod-left .side-dock-ribbon-action:not(.alt-keep) { display: none; }
+body .alt-hide.alt-hide { display: none !important; }
 .alt-tidy .nav-folder:has(> .nav-folder-title[data-path$="99 System"]) { display: none; }
 .all-news { border-radius: 16px; padding: 11px 15px; margin-bottom: 1em; background: linear-gradient(100deg, rgba(137, 180, 250, .14), transparent 70%), var(--background-secondary); } .all-news-h { display: flex; align-items: center; gap: 9px; } .all-news-h > .am-ico svg { width: 17px; height: 17px; color: #89b4fa; } .all-news-h button { margin-left: auto; height: 26px; } .all-news-l { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
 button.all-chip { display: flex; align-items: center; gap: 8px; height: auto; padding: 5px 12px; border-radius: 20px; border: 0; box-shadow: none; background: var(--background-primary); color: var(--text-normal); max-width: 100%; } button.all-chip:hover { background: var(--background-modifier-hover); } .all-chip .am-ico svg { width: 14px; height: 14px; } .all-chip span:not(.am-ico) { overflow: hidden; text-overflow: ellipsis; } .all-chip small { color: var(--text-faint); }

@@ -3244,7 +3244,7 @@ class Lists {
   }
   // cards of Obsidian's own tables that have no picture get initials instead of a black box
   covers() {
-    document.querySelectorAll('.bases-cards-cover').forEach((c) => { const empty = !c.style.backgroundImage && !c.querySelector('img'); if (!empty) { if (c.classList.contains('all-cover')) { c.classList.remove('all-cover'); c.textContent = ''; } return; } const it = c.closest('.bases-cards-item'), n = it && (it.querySelector('.bases-cards-line, .bases-cards-property') || {}).textContent; if (!n || c.dataset.all === n) return; c.dataset.all = n; c.classList.add('all-cover'); c.style.setProperty('--h', hue(n.trim())); c.textContent = this.f.initials(n.trim()); });
+    document.querySelectorAll('.bases-cards-cover').forEach((c) => { const empty = !c.style.backgroundImage && !c.querySelector('img'); if (!empty) { if (c.classList.contains('all-cover')) { c.classList.remove('all-cover'); c.textContent = ''; } return; } const it = c.closest('.bases-cards-item'), ln = it && it.querySelector('.bases-cards-line, .bases-cards-property'), n = ln && ((ln.querySelector('.bases-rendered-value') || ln).textContent || '').trim().replace(/^file\s*(base)?name\s*/i, ''); if (!n || c.dataset.all === n) return; c.dataset.all = n; c.classList.add('all-cover'); c.style.setProperty('--h', hue(n.trim())); c.textContent = this.f.initials(n.trim()); });
   }
   install() {
     const p = this.plugin; p.registerMarkdownCodeBlockProcessor('althas-list', (s, el, ctx) => this.listBlock(s, el, ctx)); p.registerMarkdownCodeBlockProcessor('althas-standing', (s, el, ctx) => this.standingBlock(s, el, ctx)); p.registerInterval(window.setInterval(() => this.covers(), 1500));
@@ -3306,8 +3306,10 @@ class Tidy {
   // ---------- slim sidebar ----------
   ribbon() {
     const on = this.s.tidy !== false && !this.showAll; document.body.classList.toggle('alt-tidy', on);
-    const R = this.app.workspace.containerEl && this.app.workspace.containerEl.querySelector('.workspace-ribbon.mod-left .side-dock-actions'); if (!R) return;
-    for (const a of R.querySelectorAll('.side-dock-ribbon-action')) { const l = a.getAttribute('aria-label') || ''; a.classList.toggle('alt-keep', /^Althas: (start live|quick note|create|show everything)|homepage/i.test(l)); }
+    const own = this.rib, R = own && own.parentElement; if (!R) return; // our own icon tells us where the bar is
+    const all = Array.from(R.children), name = (a) => a.getAttribute('aria-label') || a.getAttribute('data-tooltip') || '';
+    const keep = all.filter((a) => /^Althas: (start live|quick note|create|show everything)|homepage/i.test(name(a)));
+    for (const a of all) a.classList.toggle('alt-hide', on && keep.length > 0 && !keep.includes(a));
   }
   install() {
     const p = this.plugin; this.views = new Set(); p.registerMarkdownCodeBlockProcessor('althas-news', (s, el, ctx) => this.newsBlock(s, el, ctx));
@@ -3315,9 +3317,9 @@ class Tidy {
     p.registerEvent(this.app.workspace.on('file-open', (f) => { if (f) this.read([f.path]).catch(console.error); }));
     p.registerEvent(this.app.vault.on('modify', (f) => this.changed(f, false)));
     p.addCommand({ id: 'quick-note', name: 'Quick note (goes into the live notes)', hotkeys: [{ modifiers: ['Mod', 'Shift'], key: 'l' }], callback: () => this.quick() });
-    p.addRibbonIcon('pencil-line', 'Althas: quick note', () => this.quick()); p.addRibbonIcon('ellipsis', 'Althas: show everything / tidy up', () => { this.showAll = !this.showAll; this.ribbon(); });
+    this.rib = p.addRibbonIcon('pencil-line', 'Althas: quick note', () => this.quick()); p.addRibbonIcon('ellipsis', 'Althas: show everything / tidy up', () => { this.showAll = !this.showAll; this.ribbon(); });
     this.app.workspace.onLayoutReady(() => { p.registerEvent(this.app.vault.on('create', (f) => this.changed(f, true))); setTimeout(() => this.scan().catch(console.error), 20000); this.ribbon(); setTimeout(() => this.ribbon(), 2500); });
-    p.registerInterval(window.setInterval(() => this.ribbon(), 15000)); p.register(() => document.body.classList.remove('alt-tidy'));
+    p.registerInterval(window.setInterval(() => this.ribbon(), 15000)); p.register(() => { document.body.classList.remove('alt-tidy'); document.querySelectorAll('.alt-hide').forEach((a) => a.classList.remove('alt-hide')); });
   }
 }
 class QuickModal extends Modal {
