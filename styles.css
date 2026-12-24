@@ -301,3 +301,8 @@ body:not(.alt-show-props) .markdown-reading-view .metadata-container { display: 
 .alt-action.is-link { background: transparent !important; border-color: transparent !important; color: var(--text-muted); padding: 8px 10px !important; }
 .alt-action.is-link:hover { color: var(--text-normal); background: rgba(127, 127, 127, .1) !important; }
 .alt-action.is-link .am-ico svg { color: var(--text-accent); }
+
+/* fix: size containers must take the full width, otherwise they collapse in the editor */
+.alt-header, .alt-stats, .am-root { width: 100%; box-sizing: border-box; }
+.markdown-source-view.mod-cm6 .cm-sizer > .alt-header { width: 100%; max-width: var(--file-line-width); margin-left: auto; margin-right: auto; align-self: stretch; }
+body:not(.alt-show-props) .workspace-leaf-content[data-type="markdown"] .metadata-container { display: none !important; }
