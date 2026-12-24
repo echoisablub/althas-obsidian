@@ -1631,6 +1631,15 @@ class Companion {
       const sig = type ? JSON.stringify(fm) + f.path : '';
       v.containerEl.toggleClass('alt-headed', !!type);
       if (type) v.containerEl.setAttr('data-alt-type', type); else v.containerEl.removeAttribute('data-alt-type');
+      // the header shows the name, so the note's own "# Name" heading is hidden (it comes back while you edit that line)
+      v.containerEl.querySelectorAll('.alt-dup-title').forEach((e) => { if (!type) e.removeClass('alt-dup-title'); });
+      if (type) {
+        const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        const h1 = v.containerEl.querySelector('.markdown-preview-sizer h1');
+        if (h1 && norm(h1.textContent) === norm(f.basename)) { const blk = h1.closest('.markdown-preview-sizer > div') || h1; blk.addClass('alt-dup-title'); }
+        const line = [...v.containerEl.querySelectorAll('.cm-content > .HyperMD-header-1')].find((l) => norm(l.textContent.replace(/^#\s*/, '')) === norm(f.basename));
+        if (line) line.addClass('alt-dup-title');
+      }
       const hosts = [...v.containerEl.querySelectorAll('.cm-sizer, .markdown-preview-sizer')];
       for (const host of hosts) {
         const old = host.querySelector(':scope > .alt-header');
