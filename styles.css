@@ -297,3 +297,7 @@ body:not(.alt-show-props) .markdown-reading-view .metadata-container { display: 
   .am-lbl { display: none; }
   .am-side { width: min(260px, 85cqi) !important; }
 }
+.alt-action-sep { width: 1px; align-self: stretch; margin: 4px 4px; background: var(--background-modifier-border); }
+.alt-action.is-link { background: transparent !important; border-color: transparent !important; color: var(--text-muted); padding: 8px 10px !important; }
+.alt-action.is-link:hover { color: var(--text-normal); background: rgba(127, 127, 127, .1) !important; }
+.alt-action.is-link .am-ico svg { color: var(--text-accent); }

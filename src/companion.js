@@ -118,7 +118,7 @@ class Companion {
     p.registerEvent(this.app.workspace.on('active-leaf-change', refresh));
     p.registerEvent(this.app.workspace.on('file-open', refresh));
     p.registerEvent(this.app.metadataCache.on('changed', refresh));
-    p.registerInterval(window.setInterval(() => this.applyHeaders(true), 1500));
+    p.registerInterval(window.setInterval(() => { this.applyHeaders(true); this.cardIcons(document.body); }, 1500));
     p.register(() => document.querySelectorAll('.alt-header').forEach((e) => e.remove()));
     refresh();
   }
@@ -428,9 +428,11 @@ class Companion {
       else if (KINDS_NEW[it]) { label = KINDS_NEW[it].label.replace(' (private)', ''); icon = KINDS_NEW[it].icon; fn = () => this.quickNew(it); }
       else if (it === 'map') { label = 'Map'; icon = 'map'; fn = () => this.open('Althas Map'); }
       else if (it === 'briefing') { label = 'Briefing'; icon = 'key-round'; fn = () => this.open('Briefing'); }
+      else if (it.includes('|')) { const [l, target, ic] = it.split('|').map((x) => x.trim()); label = l; icon = ic || 'file-text'; fn = (e) => this.app.workspace.openLinkText(target || l, '', e && (e.metaKey || e.ctrlKey)); }
+      else if (it === '---') { h('span', 'alt-action-sep', box); continue; }
       else continue;
-      const b = h('button', 'alt-action' + (it === 'live' ? ' is-primary' : ''), box); setIco(b, icon); h('span', '', b, label);
-      b.onclick = (e) => { e.preventDefault(); fn(); };
+      const b = h('button', 'alt-action' + (it === 'live' ? ' is-primary' : it.includes('|') ? ' is-link' : ''), box); setIco(b, icon); h('span', '', b, label);
+      b.onclick = (e) => { e.preventDefault(); fn(e); };
     }
   }
 
