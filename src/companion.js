@@ -480,6 +480,7 @@ class Companion {
 
   // ---------- create anything in the right place ----------
   async createKind(kind, name, date, existing) {
+    this.plugin.tidy.mine(12);
     const K = KINDS_NEW[kind]; const shared = this.sharedRoot();
     let dir;
     if (K.shared) { if (shared === null) { new Notice('Shared folder not found'); return null; } dir = this.join(shared, K.shared); }
@@ -547,13 +548,15 @@ class Companion {
   }
 
   // ---------- 3. live notes and "finish session" ----------
-  async startLive() {
-    const dir = await this.privDir('Live'); if (!dir) { new Notice('No private folder found.'); return; }
-    const d = new Date(), name = `Live – ${today()}`;
-    const p = this.uniquePath(dir, name);
-    const f = await this.app.vault.create(p, `---\ntype: live\ndate: ${today()}\ntags:\n  - live\n---\n# Live – ${d.getDate()}.${d.getMonth() + 1}.\n\n> [!tip] Scribble fast, one line per thing. Write names as [[links]]. After the session press **Finish session** at the top – everything gets sorted.\n\n## People\n- \n\n## Places\n- \n\n## Leads & quests\n- \n\n## Loot / gold\n- \n\n## Quotes\n- \n\n## Questions for next time\n- \n\n## Rumors & secrets (private)\n- \n\n## Favours (private)\n- \n`);
-    await this.app.workspace.getLeaf(false).openFile(f);
+  // tonight's live note: the unfinished one from today or last night, otherwise a new one
+  async liveNote() {
+    const dir = await this.privDir('Live'); if (!dir) { new Notice('No private folder found.'); return null; }
+    const now = new Date(), iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, days = [iso(now)]; if (now.getHours() < 9) days.push(iso(new Date(now.getTime() - 86400000)));
+    const open = this.files().filter((f) => f.path.startsWith(dir + '/') && (this.fm(f) || {}).type === 'live' && !(this.fm(f) || {}).session && days.includes(String((this.fm(f) || {}).date || '').slice(0, 10))).sort((a, b) => (b.stat.mtime || 0) - (a.stat.mtime || 0))[0]; if (open) return open;
+    await this.ensureFolder(dir); const d = new Date(), name = `Live – ${today()}`, p = this.uniquePath(dir, name);
+    return this.app.vault.create(p, `---\ntype: live\ndate: ${today()}\ntags:\n  - live\n---\n# Live – ${d.getDate()}.${d.getMonth() + 1}.\n\n> [!tip] Scribble fast, one line per thing. Write names as [[links]]. After the session press **Finish session** at the top – everything gets sorted.\n\n## People\n- \n\n## Places\n- \n\n## Leads & quests\n- \n\n## Loot / gold\n- \n\n## Quotes\n- \n\n## Questions for next time\n- \n\n## Rumors & secrets (private)\n- \n\n## Favours (private)\n- \n`);
   }
+  async startLive() { const f = await this.liveNote(); if (f) await this.app.workspace.getLeaf(false).openFile(f); }
   parseLive(text) {
     const KINDS = [['questions', /question|frage|❓/i], ['rumors', /rumou?r|gerücht|secret|geheim|🤫/i], ['favours', /favou?r|gefallen|🤝/i], ['people', /people|leute|personen|\bnpc|👤/i], ['places', /place|\borte?\b|📍/i], ['leads', /lead|quest|auftrag|🎯/i], ['loot', /loot|gold|beute|💰/i], ['quotes', /quote|zitat|💬/i], ['rumors', /rumou?r|gerücht|secret|geheim|🤫/i], ['favours', /favou?r|gefallen|🤝/i], ['happened', /happen|passiert|story|📝/i]];
     const out = {}; let cur = 'happened';
@@ -567,7 +570,7 @@ class Companion {
   }
   async finishSession(live) {
     const shared = this.sharedRoot(); if (shared === null) { new Notice('Home (Party) not found – is the Shared folder there?'); return; }
-    const L = this.parseLive(await this.app.vault.read(live)); await this.plugin.table.mergeLog(L);
+    this.plugin.tidy.mine(600); const L = this.parseLive(await this.app.vault.read(live)); await this.plugin.table.mergeLog(L);
     const sess = this.sessions(), last = sess[sess.length - 1];
     const mapNote = this.files().find((f) => f.basename === 'Althas Map');
     let mapToday = null; if (mapNote) { const d = parseData(await this.app.vault.cachedRead(mapNote)); mapToday = d.meta && d.meta.today; }
