@@ -1368,7 +1368,7 @@ class AlthasMapPlugin extends Plugin {
       const f = this.app.metadataCache.getFirstLinkpathDest(cfg.note || 'Quotes', ctx.sourcePath);
       if (!f) { box.textContent = `No note "${cfg.note || 'Quotes'}" found.`; return; }
       const text = await this.app.vault.cachedRead(f);
-      const quotes = text.split('\n').map((l) => l.trim()).filter((l) => /^[-*] /.test(l) && !/^[-*] \[?\s*\]?\s*$/.test(l) && l.length > 4 && !/^[-*] (quote|zitat)\b/i.test(l)).map((l) => l.replace(/^[-*] /, ''));
+      const quotes = text.replace(/^---\n[\s\S]*?\n---\n?/, '').split('\n').map((l) => l.trim()).filter((l) => /^[-*] /.test(l) && !/^[-*] \[?\s*\]?\s*$/.test(l) && l.length > 4 && !/^[-*] (quote|zitat)\b/i.test(l)).map((l) => l.replace(/^[-*] /, ''));
       const show = () => {
         box.innerHTML = '';
         if (!quotes.length) { box.textContent = 'No quotes yet – add some to ' + f.basename + '.'; return; }
