@@ -308,3 +308,28 @@ body:not(.alt-show-props) .markdown-reading-view .metadata-container { display: 
 body:not(.alt-show-props) .workspace-leaf-content[data-type="markdown"] .metadata-container { display: none !important; }
 .alt-headed .markdown-preview-sizer .alt-dup-title { display: none; }
 .alt-headed .cm-content > .alt-dup-title:not(.cm-active) { font-size: 0 !important; line-height: 0 !important; height: 0; padding: 0 !important; overflow: hidden; }
+
+/* card icons by name: > [!card|blue|icon-dices] (Obsidian draws --callout-icon itself) */
+.callout[data-callout-metadata*="icon-dices"] { --callout-icon: lucide-dices; }
+.callout[data-callout-metadata*="icon-compass"] { --callout-icon: lucide-compass; }
+.callout[data-callout-metadata*="icon-swords"] { --callout-icon: lucide-swords; }
+.callout[data-callout-metadata*="icon-users"] { --callout-icon: lucide-users; }
+.callout[data-callout-metadata*="icon-gem"] { --callout-icon: lucide-gem; }
+.callout[data-callout-metadata*="icon-calendar-days"] { --callout-icon: lucide-calendar-days; }
+.callout[data-callout-metadata*="icon-flag"] { --callout-icon: lucide-flag; }
+.callout[data-callout-metadata*="icon-library"] { --callout-icon: lucide-library; }
+.callout[data-callout-metadata*="icon-handshake"] { --callout-icon: lucide-handshake; }
+.callout[data-callout-metadata*="icon-hand-coins"] { --callout-icon: lucide-hand-coins; }
+.callout[data-callout-metadata*="icon-hourglass"] { --callout-icon: lucide-hourglass; }
+.callout[data-callout-metadata*="icon-message-circle-question"] { --callout-icon: lucide-message-circle-question; }
+.callout[data-callout-metadata*="icon-contact"] { --callout-icon: lucide-contact; }
+.callout[data-callout-metadata*="icon-scale"] { --callout-icon: lucide-scale; }
+.callout[data-callout-metadata*="icon-history"] { --callout-icon: lucide-history; }
+.callout[data-callout-metadata*="icon-circle-help"] { --callout-icon: lucide-circle-help; }
+.callout[data-callout-metadata*="icon-sparkles"] { --callout-icon: lucide-sparkles; }
+.callout[data-callout-metadata*="icon-map"] { --callout-icon: lucide-map; }
+.callout[data-callout-metadata*="icon-key-round"] { --callout-icon: lucide-key-round; }
+.callout[data-callout-metadata*="icon-image"] { --callout-icon: lucide-image; }
+.callout[data-callout-metadata*="icon-lock"] { --callout-icon: lucide-lock; }
+/* dashboards: the big H1 is the title, the file name above it is not needed */
+.dashboard .inline-title { display: none; }
