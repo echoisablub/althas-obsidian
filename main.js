@@ -1429,7 +1429,7 @@ class AlthasMapPlugin extends Plugin {
       box.textContent = `Map data – ${d.items.size} markings on ${d.layers.size || 3} layers by ${authors.size} people. Managed by the Althas Map plugin; edit on the map.`;
     });
     this.addSettingTab(new AlthasMapSettingTab(this.app, this));
-    this.companion = new Companion(this); this.features = new Features(this); this.companion.install(); this.features.install();
+    this.companion = new Companion(this); this.features = new Features(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install();
     this.addCommand({ id: 'check-update', name: 'Check for plugin updates', callback: () => this.checkUpdate(true) });
     this.app.workspace.onLayoutReady(() => { setTimeout(() => this.checkUpdate(false), 15000); });
     this.registerInterval(window.setInterval(() => this.checkUpdate(false), 6 * 3600 * 1000));
@@ -1553,20 +1553,20 @@ const TYPE_INFO = {
   countdown: { icon: 'hourglass', label: 'Countdown' }, live: { icon: 'zap', label: 'Live notes' },
   party: { icon: 'users', label: 'Our party' }, frame: { icon: 'flag', label: 'Campaign frame' }, map: { icon: 'map', label: 'Map' },
   index: { icon: 'library', label: 'Overview' }, 'wiki-home': { icon: 'book-open', label: 'Wiki' }, credits: { icon: 'image', label: 'Credits' },
-  letter: { icon: 'mail', label: 'Letter' }, courier: { icon: 'newspaper', label: 'Newspaper' }, market: { icon: 'coins', label: 'Information market' },
+  letter: { icon: 'mail', label: 'Letter' }, clock: { icon: 'timer', label: 'Clock' }, courier: { icon: 'newspaper', label: 'Newspaper' }, market: { icon: 'coins', label: 'Information market' },
   readme: { icon: 'book-open', label: 'Guide' }, setup: { icon: 'book-open', label: 'Guide' }, tool: { icon: 'dices', label: 'Tool' },
   secrets: { icon: 'lock', label: 'Spoilers' }, secret: { icon: 'lock', label: 'Secret' }, 'pc-private': { icon: 'drama', label: 'Private character notes' },
   'pc-story': { icon: 'scroll-text', label: 'Backstory' }, reputation: { icon: 'scale', label: 'Standing' }, moodboard: { icon: 'image', label: 'Moodboard' },
   'party-note': { icon: 'users', label: 'Private note' }, 'npc-private': { icon: 'user', label: 'Private contact' }, note: { icon: 'scroll-text', label: 'Note' },
 };
-const NO_HEADER = new Set(['home', 'briefing']); // these have their own big picture (althas-hero)
+const NO_HEADER = new Set(['home', 'home-dm', 'briefing']); // these have their own big picture (althas-hero)
 // The picture a note gets when it has no `banner:` of its own. Names are files in Assets/Banners (without " Banner.jpg").
 const ART = {
   npc: 'People', pc: 'The Party', party: 'The Party', session: ['Mapmaker', 'Campaign Start', 'Five Banners', 'Parlay Point', 'Moonlit Sea', 'Breakwater Sound'],
   event: 'Armistice', lore: 'Chronicle', quest: 'Night Quay', item: 'Old Ledger', rumor: 'Night Quay', favour: 'Card Sharps', contact: 'Card Sharps',
   countdown: 'Lightning Valley', live: 'Quotes', frame: 'Five Banners', map: 'Mapmaker', index: 'Chronicle', secrets: 'Alchemist', secret: 'Alchemist',
   'pc-private': 'Beacon Heights', 'pc-story': 'Moonlit Sea', reputation: 'Council', moodboard: 'Nysa', 'party-note': 'The Party', 'npc-private': 'Card Sharps',
-  letter: 'Old Ledger', courier: 'Council', market: 'Card Sharps', readme: 'Quiet Harbour', setup: 'Quiet Harbour', tool: 'Quiet Harbour', note: 'Moonlit Sea',
+  letter: 'Old Ledger', clock: 'Lightning Valley', courier: 'Council', market: 'Card Sharps', readme: 'Quiet Harbour', setup: 'Quiet Harbour', tool: 'Quiet Harbour', note: 'Moonlit Sea',
 };
 const ART_PLACE = [[/port|harbou?r|dock|town|city|settlement|village/, 'Roseport'], [/fort|keep|castle|outpost|tower/, 'Last Fortress'], [/mount|peak|height|hill/, 'Mount Arvold'], [/forest|wood/, 'Sempiternal Woods'],
   [/lake|river/, 'Shimmerlake'], [/bay|cove|coast|headland/, 'Sunset Cove'], [/sea|ocean|sound/, 'Breakwater Sound'], [/isle|island/, 'Stonelayer Isle'], [/field|farm|plain/, 'Blessed Fields'], [/valley/, 'Lightning Valley'], [/ruin|temple|church|chapel/, 'Faintwatch']];
@@ -1593,6 +1593,7 @@ const KINDS_NEW = {
   quest: { label: 'Quest / lead', icon: 'compass', shared: '04 Quests & Plans/Quests', fm: () => ({ type: 'quest', status: 'open', giver: '', faction: [], reward: '', started: today(), secret: false }), body: '## What we know\n- \n\n## Progress\n' },
   item: { label: 'Loot / item', icon: 'gem', shared: '04 Quests & Plans/Loot', fm: () => ({ type: 'item', holder: '', found_in: '', found_at: '', value: '', secret: false }), body: '## Where we got it\n- \n\n## What we know about it\n- \n\n## Who carries it\n- \n' },
   event: { label: 'Event (with date)', icon: 'calendar-days', shared: '03 World/Events', date: true, fm: (n, d) => ({ type: 'event', 'fc-calendar': 'Althas', 'fc-date': d, 'fc-end': d, 'fc-category': 'events', 'fc-display-name': n, importance: 'medium', secret: false }), body: '## What happened\n- \n' },
+  clock: { label: 'Clock (fills up)', icon: 'timer', shared: '04 Quests & Plans/Clocks', fm: () => ({ type: 'clock', progress: 0, size: 6, done: false }), body: '## What happens when it is full\n- \n' },
   letter: { label: 'Letter (sealed)', icon: 'mail', shared: '04 Quests & Plans/Letters', fm: () => ({ type: 'letter', from: '', to: 'The party', nation: '', sealed: false }), body: 'Write the letter here. Then pick a seal at the top and press "Seal the letter".\n' },
   lore: { label: 'Lore / history', icon: 'scroll-text', shared: '03 World/Lore', fm: () => ({ type: 'lore', secret: false }), body: '' },
   rumor: { label: 'Rumor (private)', icon: 'message-circle-question', priv: 'Rumors', fm: () => ({ type: 'rumor', source: '', about: [], heard_in: '', heard_on: today(), truth: 'unknown', value: '', sold_to: [] }), body: '' },
@@ -1861,7 +1862,7 @@ class Companion {
       }
     }
     const feat = this.plugin.features;
-    if (feat) { if (type === 'letter') { add('From', fm.from); add('To', fm.to); feat.letterHeader(f, fm, box); } if (type === 'npc') feat.posterButton(f, fm, box); feat.mood(null, f, fm, box); }
+    if (feat) { if (type === 'letter') { add('From', fm.from); add('To', fm.to); feat.letterHeader(f, fm, box); } if (type === 'npc') feat.posterButton(f, fm, box); if (this.plugin.table && ['npc', 'pc', 'location', 'nation', 'item', 'event', 'letter', 'lore'].includes(type)) this.plugin.table.sendButton(f, box); feat.mood(null, f, fm, box); }
     if (!grid.childElementCount) grid.remove();
     if (!sub.textContent) sub.remove();
     return box;
@@ -2060,7 +2061,7 @@ class Companion {
     await this.createKind(r.kind, f.basename, r.date, f);
   }
   actionsBlock(source, el) {
-    const box = h('div', 'alt-actions', el);
+    let box = h('div', 'alt-actions', el);
     const items = source.split('\n').map((l) => l.trim()).filter(Boolean);
     for (const it of items) {
       let label, icon, fn;
@@ -2072,6 +2073,7 @@ class Companion {
       else if (it === 'briefing') { label = 'Briefing'; icon = 'key-round'; fn = () => this.open('Briefing'); }
       else if (it.includes('|')) { const [l, target, ic] = it.split('|').map((x) => x.trim()); label = l; icon = ic || 'file-text'; fn = (e) => this.app.workspace.openLinkText(target || l, '', e && (e.metaKey || e.ctrlKey)); }
       else if (it === '---') { h('span', 'alt-action-sep', box); continue; }
+      else if (/^more\b/i.test(it)) { const b = h('button', 'alt-action is-link', box), m = h('div', 'alt-actions alt-more', el); setIco(b, 'chevron-down'); h('span', '', b, it.replace(/^more:?\s*/i, '') || 'More'); m.style.display = 'none'; b.onclick = (e) => { e.preventDefault(); const on = m.style.display === 'none'; m.style.display = on ? '' : 'none'; b.classList.toggle('is-open', on); }; box = m; continue; }
       else continue;
       const b = h('button', 'alt-action' + (it === 'live' ? ' is-primary' : it.includes('|') ? ' is-link' : ''), box); setIco(b, icon); h('span', '', b, label);
       b.onclick = (e) => { e.preventDefault(); fn(e); };
@@ -2099,7 +2101,7 @@ class Companion {
   }
   async finishSession(live) {
     const shared = this.sharedRoot(); if (shared === null) { new Notice('Home (Party) not found – is the Shared folder there?'); return; }
-    const L = this.parseLive(await this.app.vault.read(live));
+    const L = this.parseLive(await this.app.vault.read(live)); await this.plugin.table.mergeLog(L);
     const sess = this.sessions(), last = sess[sess.length - 1];
     const mapNote = this.files().find((f) => f.basename === 'Althas Map');
     let mapToday = null; if (mapNote) { const d = parseData(await this.app.vault.cachedRead(mapNote)); mapToday = d.meta && d.meta.today; }
@@ -2171,7 +2173,7 @@ class Companion {
     let body = `---\ntype: session\nsession: ${num}\nfc-calendar: Althas\nfc-date: ${answers.date}\nfc-category: sessions\nfc-display-name: Session ${num}\ndate: ${today()}\nlocation: ${places[0] ? `"[[${places[0]}]]"` : ''}\nnpcs:${fmq(npcs)}\nquests:${fmq(quests)}\nsummary: ${JSON.stringify(answers.summary || '')}\nscribe: ${me}\ntags:\n  - session\n---\n# ${sbase}\n\n`;
     if (prev) { body += `> [!quote]- Previously on… [[${prev.basename}]]\n` + (this.fm(prev).summary ? `> **${this.fm(prev).summary}**\n>\n` : '') + `> ![[${prev.basename}#Hooks & open threads]]\n\n`; }
     body += `## Recap\n${answers.summary ? '- ' + answers.summary : '- '}\n\n## What happened\n${bl([...(L.happened || []), ...(L.places || [])])}\n\n## NPCs met\n${bl(L.people)}\n\n## Loot / gold\n${bl(L.loot)}\n\n## Hooks & open threads\n${bl(L.leads)}\n\n## Questions raised\n${bl(L.questions)}\n\n## Political shifts\n- \n`;
-    const sfile = await this.app.vault.create(spath, body);
+    const sfile = await this.app.vault.create(spath, body); await this.plugin.table.clearLog();
     await this.app.fileManager.processFrontMatter(live, (fm) => { fm.session = slink; });
     // --- in-game today on the map, next session date
     if (mapNote && answers.date) {
@@ -2565,7 +2567,7 @@ class Features {
         const s = nationStyle(n), b = h('button', 'alf-sealpick' + ((nat || '') === n ? ' is-on' : ''), r); b.style.setProperty('--nat', s.color); setIco(b, n ? s.icon : 'feather'); b.title = n || 'No nation';
         b.onclick = (e) => { e.preventDefault(); set((q) => { q.nation = n ? `[[${n}]]` : ''; }); };
       }
-      const go = h('button', 'mod-cta alf-sealbtn', r, '@stamp Seal the letter'); go.onclick = (e) => { e.preventDefault(); set((q) => { q.sealed = true; delete q.opened_by; delete q.opened_on; }); };
+      const root = this.c.sharedRoot(), priv = root !== null && !f.path.startsWith(root + '/'), go = h('button', 'mod-cta alf-sealbtn', r, priv ? '@send Seal and give to the party' : '@stamp Seal the letter'); go.onclick = (e) => { e.preventDefault(); set((q) => { q.sealed = true; delete q.opened_by; delete q.opened_on; }).then(async () => { if (!priv) return; const dir = this.c.join(root, '04 Quests & Plans/Letters'); await this.c.ensureFolder(dir); await this.app.fileManager.renameFile(f, this.c.uniquePath(dir, f.basename)); new Notice('The letter is with the party now.'); }).catch(console.error); };
       return;
     }
     if (st === 'open') { h('div', 'alf-opened', box, `Opened by ${plain(fm.opened_by)}${fm.opened_on ? ' · ' + fm.opened_on : ''}`); return; }
@@ -2802,5 +2804,385 @@ class SellModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
+// ===================== Althas more: clocks, investigation wall, bets, bonds, journal, tarot, DM cockpit =====================
+// Small shared stores: one JSON object per line in a code block of a note (merges well when several people sync).
+class LineStore {
+  constructor(app, file, lang) { this.app = app; this.file = file; this.lang = lang; this.re = new RegExp('```' + lang + '[^\\n]*\\n([\\s\\S]*?)\\n?```'); }
+  parse(text) { const M = new Map(), m = String(text || '').match(this.re); if (m) for (const l of m[1].split('\n')) { try { const o = JSON.parse(l); if (o && o.id) M.set(o.id, o); } catch (e) { /* skip broken line */ } } return M; }
+  async load() { return this.parse(await this.app.vault.read(this.file)); }
+  async mutate(fn) { await this.app.vault.process(this.file, (t) => { const M = this.parse(t); fn(M); const b = '```' + this.lang + '\n' + [...M.values()].map((o) => JSON.stringify(o)).join('\n') + '\n```'; return this.re.test(t) ? t.replace(this.re, () => b) : t.replace(/\s*$/, '\n\n') + b + '\n'; }); }
+}
+const hide1 = (s) => btoa(unescape(encodeURIComponent(s))).split('').reverse().join('');
+const show1 = (s) => { try { return decodeURIComponent(escape(atob(String(s).split('').reverse().join('')))); } catch (e) { return '?'; } };
+const hash = (s) => { let x = 5381; for (const c of String(s)) x = ((x * 33) ^ c.charCodeAt(0)) >>> 0; return x.toString(36); };
+const roman = (n) => { let r = ''; for (const [v, s] of [[100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]) while (n >= v) { r += s; n -= v; } return r; };
+
+class More {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.f = plugin.features; }
+  me() { return this.plugin.settings.userName || 'someone'; }
+  // a block that keeps its data in its own note and redraws when that note changes
+  stored(el, ctx, lang, render) {
+    const file = this.app.vault.getAbstractFileByPath(ctx.sourcePath); if (!file) { el.textContent = 'Open this in its own note.'; return null; }
+    const st = new LineStore(this.app, file, lang), child = new obsidian.MarkdownRenderChild(el); let t, busy = 0;
+    const go = async () => { const my = ++busy; const M = await st.load(); if (my === busy) await render(M, st, go); };
+    child.registerEvent(this.app.vault.on('modify', (f) => { if (f.path !== file.path) return; clearTimeout(t); t = setTimeout(() => { if (!el.querySelector('.is-dragging') && !el.contains(document.activeElement && document.activeElement.matches('input,textarea') ? document.activeElement : null)) go().catch(console.error); }, 150); }));
+    ctx.addChild(child); go().catch(console.error); return go;
+  }
+  ask(title, value, placeholder) { return ask(this.app, title, value || '', placeholder || ''); }
+
+  // ---------- 3. clocks: ```althas-clocks ----------
+  clockData() {
+    const now = dayIdx(this.c.todayIngame()), ev = [], seg = [];
+    if (now !== null) for (const f of this.f.sharedOf('event')) { const fm = this.c.fm(f), a = dayIdx(fm['fc-date']), b = dayIdx(fm['fc-end']); if (a === null || (b === null ? a : b) < now) continue; ev.push({ f, name: String(fm['fc-display-name'] || f.basename), days: a - now, date: fmtDay(fm['fc-date']) }); }
+    for (const f of this.f.sharedOf('clock')) { const fm = this.c.fm(f); if (fm.done === true) continue; const size = Math.max(2, Math.min(12, num(fm.size) || 6)); seg.push({ f, name: f.basename, size, p: Math.min(size, num(fm.progress)) }); }
+    return { now, ev: ev.sort((a, b) => a.days - b.days), seg };
+  }
+  clocksBlock(source, el, ctx) {
+    const cfg = this.f.conf(source), box = h('div', 'alm-clocks', el), max = num(cfg.max) || 6; let sig = '';
+    this.f.live(el, ctx, () => {
+      const D = this.clockData(), s = JSON.stringify([D.now, D.ev.map((e) => [e.name, e.days]), D.seg.map((e) => [e.name, e.p, e.size])]); if (s === sig) return; sig = s; box.innerHTML = '';
+      const polar = (a, r) => [50 + Math.sin(a) * r, 50 - Math.cos(a) * r].map((x) => x.toFixed(2)).join(' ');
+      const arc = (a, b, r) => `M50 50L${polar(a, r)}A${r} ${r} 0 ${b - a > Math.PI ? 1 : 0} 1 ${polar(b, r)}Z`;
+      for (const e of D.ev.slice(0, max)) {
+        const d = h('div', 'alm-clock' + (e.days <= 3 ? ' is-hot' : ''), box), svg = el_('svg', { viewBox: '0 0 100 100' }, d), left = Math.max(0, Math.min(1, e.days / 30));
+        el_('circle', { cx: 50, cy: 50, r: 46, class: 'alm-dial' }, svg); if (left < 1) el_('path', { d: left <= 0 ? '' : arc(0, left * 2 * Math.PI - 0.001, 40), class: 'alm-left' }, svg); else el_('circle', { cx: 50, cy: 50, r: 40, class: 'alm-left' }, svg);
+        for (let i = 0; i < 12; i++) el_('line', { x1: 50, y1: 6, x2: 50, y2: i % 3 ? 9 : 12, transform: `rotate(${i * 30} 50 50)`, class: 'alm-tick' }, svg); el_('circle', { cx: 50, cy: 50, r: 25, class: 'alm-core' }, svg);
+        el_('text', { x: 50, y: e.days <= 0 ? 55 : 54, class: 'alm-num' + (e.days <= 0 ? ' is-word' : '') }, svg).textContent = e.days <= 0 ? 'NOW' : e.days; if (e.days > 0) el_('text', { x: 50, y: 65, class: 'alm-unit' }, svg).textContent = e.days === 1 ? 'day' : 'days';
+        const n = h('div', 'alm-clock-n', d, e.name); n.onclick = svg.onclick = (x) => this.f.go(e.f, x); h('div', 'alm-clock-s', d, e.date);
+      }
+      for (const e of D.seg) {
+        const full = e.p >= e.size, d = h('div', 'alm-clock is-seg' + (full ? ' is-full' : ''), box), svg = el_('svg', { viewBox: '0 0 100 100' }, d); el_('circle', { cx: 50, cy: 50, r: 46, class: 'alm-dial' }, svg);
+        const set = (v) => this.app.fileManager.processFrontMatter(e.f, (x) => { x.progress = Math.max(0, Math.min(e.size, v)); }).catch(console.error);
+        for (let i = 0; i < e.size; i++) { const p = el_('path', { d: arc((i / e.size) * 2 * Math.PI, ((i + 1) / e.size) * 2 * Math.PI, 42), class: 'alm-seg' + (i < e.p ? ' is-on' : '') }, svg); p.addEventListener('click', () => set(i + 1 === e.p ? i : i + 1)); }
+        const n = h('div', 'alm-clock-n', d, e.name); n.onclick = (x) => this.f.go(e.f, x); h('div', 'alm-clock-s', d, full ? 'It happens!' : `${e.p} of ${e.size}`);
+      }
+      if (D.now === null) h('div', 'alm-hint', box, 'Set the in-game date above and the countdowns to your events start running.');
+      const b = h('button', 'alm-addclock', box, '@plus Clock'); b.title = 'A clock you fill by hand, e.g. "The guards find us"'; b.onclick = () => this.c.quickNew('clock');
+    });
+  }
+
+  // ---------- 4. investigation wall: ```althas-board  (quest: Name) ----------
+  async boardItems(quest) {
+    const out = [], shared = this.c.sharedRoot(), RL = this.app.metadataCache.resolvedLinks || {}, seen = new Set(), kinds = new Set(['npc', 'location', 'event', 'item', 'nation']);
+    const add = (f) => { if (!f || seen.has(f.path) || f.path === quest.path || !f.path.startsWith(shared + '/') || !kinds.has((this.c.fm(f) || {}).type)) return; seen.add(f.path); out.push({ id: 'n:' + f.basename, kind: 'photo', f, type: this.c.fm(f).type }); };
+    const get = (p) => this.app.vault.getAbstractFileByPath(p); Object.keys(RL[quest.path] || {}).forEach((p) => add(get(p))); for (const p in RL) if (RL[p][quest.path] && ['npc', 'location', 'event', 'item'].includes((this.c.fm(get(p)) || {}).type)) add(get(p));
+    out.sort((a, b) => (a.type === 'nation') - (b.type === 'nation')); const names = new Set(out.filter((o) => o.type !== 'nation').map((o) => o.f.basename).concat(quest.basename)), texts = new Set();
+    const clue = (raw, kind) => { const t = plain(raw.replace(/\s*\(\[\[Session[^\]]*\]\]\)\s*$/, '')); const k = t.toLowerCase(); if (!t || texts.has(k)) return; texts.add(k); out.push({ id: 'c:' + hash(k), kind, text: t, to: linksIn(raw).map((x) => x.split('/').pop()) }); };
+    const raws = (text) => String(text).replace(/^---\n[\s\S]*?\n---\n?/, '').split('\n').map((l) => l.match(/^\s*[-*]\s+(\[.\]\s+)?(.*\S)\s*$/)).filter(Boolean);
+    raws(await this.app.vault.cachedRead(quest)).forEach((m) => clue(m[2], 'clue'));
+    for (const s of this.c.sessions()) if (s.f.path.startsWith(shared + '/')) raws(await this.app.vault.cachedRead(s.f)).forEach((m) => { const L = linksIn(m[2]).map((x) => x.split('/').pop()); if (L.some((x) => names.has(x)) && plain(m[2]) !== L[0]) clue(m[2], 'clue'); });
+    const qf = this.c.files().find((x) => x.basename === 'Open Questions'); if (qf) raws(await this.app.vault.cachedRead(qf)).forEach((m) => { if (/\[ \]/.test(m[1] || '') && linksIn(m[2]).some((x) => names.has(x.split('/').pop()))) clue(m[2].replace(/\s*\(\[\[[^\]]*\]\]\)\s*$/, '') + ' ' + '', 'question'); });
+    return out.slice(0, 40);
+  }
+  boardBlock(source, el, ctx) {
+    const cfg = this.f.conf(source), box = h('div', 'alm-wall-box', el); let mode = null, first = null;
+    this.stored(el, ctx, 'althas-board-data', async (M, st, redraw) => {
+      const quest = cfg.quest && this.c.resolve(cfg.quest, ctx.sourcePath); if (!quest) { box.textContent = `No quest "${cfg.quest || ''}" found.`; return; }
+      const auto = (await this.boardItems(quest)).filter((o) => !(M.get('p:' + o.id) || {}).hidden), own = [...M.values()].filter((o) => o.t === 'note').map((o) => ({ id: o.id, kind: 'sticky', text: o.text, by: o.by, to: [], own: true })), all = [...auto, ...own];
+      box.innerHTML = ''; const bar = h('div', 'alm-wall-bar', box), scroll = h('div', 'alm-wall-scroll', box), wall = h('div', 'alm-wall', scroll), svg = el_('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', class: 'alm-strings' }, wall);
+      const hint = h('span', 'alm-hint', null, ''), say = () => { hint.textContent = mode === 'string' ? (first ? 'Now click the second pin card.' : 'Click two cards to tie them together. Click a string to cut it.') : 'Drag cards around · double-click opens the note'; wall.classList.toggle('is-tying', mode === 'string'); sb.classList.toggle('is-active', mode === 'string'); };
+      const nb = h('button', '', bar, '@sticky-note Add a note'); nb.onclick = async () => { const t = await this.ask('What did you find out?', '', 'The seal was forged'); if (!t) return; await st.mutate((D) => { const id = uid('s'); D.set(id, { id, t: 'note', text: t.trim(), by: this.me() }); D.set('p:' + id, { id: 'p:' + id, x: 42 + Math.random() * 16, y: 38 + Math.random() * 14 }); }); redraw(); };
+      const sb = h('button', '', bar, '@spline Red string'); sb.onclick = () => { mode = mode ? null : 'string'; first = null; say(); }; bar.appendChild(hint);
+      const hid = [...M.values()].filter((o) => o.hidden).length; if (hid) { const u = h('button', 'alm-quiet', bar, `@rotate-ccw ${hid} taken down`); u.title = 'Put them back on the wall'; u.onclick = async () => { await st.mutate((D) => { for (const o of D.values()) delete o.hidden; }); redraw(); }; }
+      const pos = {}, nodes = {}, ph = all.filter((o) => o.kind === 'photo'), tx = all.filter((o) => o.kind !== 'photo');
+      ph.forEach((o, i) => { const per = 7, r = Math.floor(i / per), n = Math.min(per, ph.length - r * per); pos[o.id] = { x: 50 + ((i % per) - (n - 1) / 2) * (n > 5 ? 13.4 : 17), y: 5 + r * 30 + ((i % 2) * 3) }; }); const y0 = ph.length > 7 ? 66 : 46;
+      tx.forEach((o, i) => { const per = 5, r = Math.floor(i / per), n = Math.min(per, tx.length - r * per); pos[o.id] = { x: 50 + ((i % per) - (n - 1) / 2) * 18.5 + (r % 2 ? 3 : 0), y: y0 + r * 21 + (i % 2) * 3 }; });
+      for (const o of all) { const p = M.get('p:' + o.id); if (p && p.x !== undefined) pos[o.id] = { x: p.x, y: p.y }; }
+      const low = Math.max(0, ...all.map((o) => pos[o.id].y)); wall.style.setProperty('--rows', String(Math.max(1, (low + 24) / 88))); 
+      const strings = []; const byName = {}; ph.forEach((o) => { byName[o.f.basename] = o.id; }); all.forEach((o) => (o.to || []).forEach((n) => { if (byName[n]) strings.push({ a: o.id, b: byName[n], auto: true }); })); for (const o of M.values()) if (o.t === 'string') strings.push(o);
+      const cut = new Set([...M.values()].filter((o) => o.t === 'cut').map((o) => o.id)), lines = strings.filter((s) => pos[s.a] && pos[s.b] && !cut.has('x:' + s.a + '|' + s.b));
+      const path = (s) => { const a = pos[s.a], b = pos[s.b]; return `M${a.x} ${a.y}Q${(a.x + b.x) / 2} ${(a.y + b.y) / 2 + 3} ${b.x} ${b.y}`; };
+      for (const s of lines) { s.hit = el_('path', { d: path(s), class: 'alm-hit' }, svg); s.el = el_('path', { d: path(s), class: 'alm-string' + (s.auto ? '' : ' is-own') }, svg); s.hit.addEventListener('click', async () => { if (mode !== 'string') return; await st.mutate((D) => { if (s.auto) { const id = 'x:' + s.a + '|' + s.b; D.set(id, { id, t: 'cut' }); } else D.delete(s.id); }); redraw(); }); }
+      for (const o of all) {
+        const p = pos[o.id], rnd = seeded(o.id), c = h('div', 'alm-pin is-' + o.kind, wall); nodes[o.id] = c; c.style.left = p.x + '%'; c.style.top = p.y + '%'; c.style.setProperty('--rot', ((rnd() - 0.5) * 7).toFixed(1) + 'deg'); h('i', 'alm-tack', c);
+        const inner = h('div', 'alm-paper', c); if (o.kind === 'photo') { const im = h('div', 'alm-photo', inner), src = this.f.portraitOf(o.f) || (o.type === 'npc' ? null : this.c.bannerFor(o.f, this.c.fm(o.f), o.type)); if (src) im.style.backgroundImage = `url("${src}")`; else { im.classList.add('is-blank'); setIco(im, 'user-round'); } h('b', '', inner, o.f.basename); const st2 = String(this.c.fm(o.f).status || ''); if (/missing|dead|captured/i.test(st2)) h('em', '', inner, st2); }
+        else { h('span', '', inner, o.text); if (o.by) h('small', '', inner, '– ' + o.by); }
+        const x = h('button', 'alm-x', c, '@x'); x.title = o.own ? 'Throw away' : 'Take down (the note stays)'; x.onpointerdown = (e) => e.stopPropagation(); x.onclick = async (e) => { e.stopPropagation(); await st.mutate((D) => { if (o.own) { D.delete(o.id); D.delete('p:' + o.id); } else D.set('p:' + o.id, Object.assign({ id: 'p:' + o.id }, D.get('p:' + o.id), { hidden: true })); }); redraw(); };
+        if (o.f) c.ondblclick = (e) => this.f.go(o.f, e);
+        c.onpointerdown = (e) => {
+          if (e.button) return; e.preventDefault();
+          if (mode === 'string') { if (!first) { first = o.id; c.classList.add('is-first'); say(); } else if (first !== o.id) { const a = first; first = null; st.mutate((D) => { const id = uid('t'); D.set(id, { id, t: 'string', a, b: o.id, by: this.me() }); }).then(redraw); } return; }
+          const r = wall.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, ox = p.x, oy = p.y; let moved = false; c.setPointerCapture && c.setPointerCapture(e.pointerId); c.classList.add('is-dragging');
+          c.onpointermove = (q) => { if (Math.hypot(q.clientX - sx, q.clientY - sy) > 3) moved = true; if (!moved) return; p.x = Math.max(4, Math.min(96, ox + ((q.clientX - sx) / r.width) * 100)); p.y = Math.max(2, Math.min(92, oy + ((q.clientY - sy) / r.height) * 100)); c.style.left = p.x + '%'; c.style.top = p.y + '%'; lines.forEach((s) => { if (s.a === o.id || s.b === o.id) { s.el.setAttribute('d', path(s)); s.hit.setAttribute('d', path(s)); } }); };
+          c.onpointerup = c.onpointercancel = () => { c.onpointermove = c.onpointerup = c.onpointercancel = null; c.classList.remove('is-dragging'); if (moved) st.mutate((D) => { D.set('p:' + o.id, Object.assign({}, D.get('p:' + o.id), { id: 'p:' + o.id, x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 })); }).catch(console.error); };
+        };
+      }
+      say(); if (!all.length) h('div', 'alm-hint alm-center', wall, 'Nothing on the wall yet.');
+    });
+  }
+
+  // ---------- 6. bets: ```althas-bets ----------
+  betsBlock(source, el, ctx) {
+    const box = h('div', 'alm-bets', el);
+    this.stored(el, ctx, 'althas-bets-data', async (M, st, redraw) => {
+      box.innerHTML = ''; const bets = [...M.values()].filter((o) => o.t === 'bet').reverse(), tips = [...M.values()].filter((o) => o.t === 'tip'), me = this.me(), score = {};
+      bets.filter((b) => b.done).forEach((b) => tips.filter((t) => t.bet === b.id).forEach((t) => { score[t.who] = (score[t.who] || 0) + (t.ok ? 1 : 0); }));
+      const top = h('div', 'alm-bets-top', box); const S = Object.entries(score).sort((a, b) => b[1] - a[1]); if (S.length) S.forEach(([w, n], i) => { const s = h('span', 'alm-score' + (i ? '' : ' is-first'), top); if (!i && n) setIco(s, 'crown'); h('b', '', s, w); h('span', '', s, String(n)); }); else h('span', 'alm-hint', top, 'Nobody has been right yet.');
+      const nb = h('button', 'mod-cta', top, '@plus New bet'); nb.onclick = async () => { const q = await this.ask('What are we betting on?', '', 'Who kidnapped Clover?'); if (!q) return; await st.mutate((D) => { const id = uid('b'); D.set(id, { id, t: 'bet', q: q.trim(), by: me, on: today() }); }); redraw(); };
+      if (!bets.length) h('div', 'alf-empty', box, 'Start a bet. Everybody writes a guess, and nobody sees the others until you open the envelopes.');
+      const g = h('div', 'alm-bet-grid', box);
+      for (const b of bets) {
+        const T = tips.filter((t) => t.bet === b.id), mine = T.find((t) => t.who === me), d = h('div', 'alm-bet' + (b.open ? ' is-open' : ''), g); h('div', 'alm-bet-q', d, b.q); h('div', 'alm-bet-s', d, `${b.by} · ${b.on}${b.done ? ' · settled' : ''}`);
+        const L = h('div', 'alm-tips', d); for (const t of T) { const r = h('div', 'alm-tip' + (b.done ? (t.ok ? ' is-ok' : ' is-no') : ''), L); setIco(r, b.open ? (b.done ? (t.ok ? 'check' : 'x') : 'mail-open') : 'mail'); h('b', '', r, t.who); h('span', '', r, b.open ? show1(t.x) : t.who === me ? show1(t.x) + ' (only you see this)' : 'sealed'); if (b.open && !b.done) { const k = h('button', 'alm-ok' + (t.ok ? ' is-on' : ''), r, '@check'); k.title = 'Was right'; k.onclick = async () => { await st.mutate((D) => { const q = D.get(t.id); if (q) q.ok = !q.ok; }); redraw(); }; } }
+        if (!T.length) h('small', '', L, 'No guesses yet.'); const row = h('div', 'alm-bet-b', d);
+        if (!b.open) {
+          const m = h('button', mine ? '' : 'mod-cta', row, mine ? '@pencil Change my guess' : '@feather My guess'); m.onclick = async () => { const x = await this.ask(b.q, mine ? show1(mine.x) : '', 'Your guess'); if (!x) return; await st.mutate((D) => { const id = 'g:' + b.id + ':' + slug(me); D.set(id, { id, t: 'tip', bet: b.id, who: me, x: hide1(x.trim()) }); }); redraw(); };
+          if (T.length) { const o = h('button', '', row, '@mail-open Open the envelopes'); o.onclick = async () => { if (!(await confirm(this.app, 'Open the envelopes?', 'Everybody sees all guesses, and nobody can change theirs any more.', 'Open'))) return; await st.mutate((D) => { const q = D.get(b.id); if (q) q.open = true; }); redraw(); }; }
+        } else if (!b.done) { const k = h('button', 'mod-cta', row, '@gavel Settle'); k.title = 'Tick everyone who was right first'; k.onclick = async () => { await st.mutate((D) => { const q = D.get(b.id); if (q) q.done = true; }); redraw(); }; }
+      }
+    });
+  }
+
+  // ---------- 7. bonds between the characters: ```althas-bonds ----------
+  bondsBlock(source, el, ctx) {
+    const cfg = this.f.conf(source), priv = /^(yes|true)$/i.test(cfg.private || ''), box = h('div', 'alm-bonds', el), TONES = [['warm', '#a6e3a1', 'heart'], ['owes', '#f9e2af', 'hand-coins'], ['doubt', '#fab387', 'eye'], ['tense', '#f38ba8', 'zap'], ['plain', '#89b4fa', 'link']];
+    this.stored(el, ctx, 'althas-bonds-data', async (M, st, redraw) => {
+      box.innerHTML = ''; const P = this.f.sharedOf('pc').sort((a, b) => a.basename.localeCompare(b.basename)), me = P.find((p) => slug(p.basename) === slug(this.me())); if (P.length < 2) { box.textContent = 'Needs at least two character notes.'; return; }
+      for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
+        const A = P[i], B = P[j]; if (priv && me && A !== me && B !== me) continue; const d = h('div', 'alm-bond', box), hd = h('div', 'alm-bond-h', d); this.f.face(hd, A, 'is-s'); setIco(h('span', 'alm-bond-l', hd), priv ? 'lock' : 'link'); this.f.face(hd, B, 'is-s'); h('div', 'alm-bond-n', d, `${A.basename} & ${B.basename}`);
+        for (const [x, y] of [[A, B], [B, A]]) {
+          const id = `d:${slug(x.basename)}>${slug(y.basename)}`, o = M.get(id) || {}, t = TONES.find((q) => q[0] === o.tone) || TONES[4], r = h('div', 'alm-dir' + (o.text ? '' : ' is-empty'), d); r.style.setProperty('--tone', t[1]); const ic = h('button', 'alm-tone', r); setIco(ic, t[2]); ic.title = 'Change the mood'; const b = h('div', '', r); h('small', '', b, `${x.basename} → ${y.basename}`); h('div', '', b, o.text || (priv ? 'What nobody else knows …' : `How does ${x.basename} feel about ${y.basename}?`));
+          b.onclick = async () => { const v = await this.ask(`${x.basename} → ${y.basename}`, o.text, priv ? 'Only in your vault' : 'Trusts him with the ships, not with the money'); if (v === null || v === undefined) return; await st.mutate((D) => { if (!v.trim()) D.delete(id); else D.set(id, Object.assign({ id, tone: 'plain' }, D.get(id), { text: v.trim() })); }); redraw(); };
+          ic.onclick = async () => { const n = TONES[(TONES.indexOf(t) + 1) % TONES.length][0]; await st.mutate((D) => D.set(id, Object.assign({ id, text: '' }, D.get(id), { tone: n }))); redraw(); };
+        }
+      }
+    });
+  }
+
+  // ---------- 8. travel journal: ```althas-journal ----------
+  async journalPages(cfg) {
+    const c = this.c, F = this.f, pages = [], pg = (cls) => { const d = document.createElement('div'); d.className = 'alm-page ' + (cls || ''); pages.push(d); return d; }, sess = c.sessions(), quotes = [];
+    const qf = c.files().find((x) => x.basename === 'Quotes'); if (qf) (await this.app.vault.cachedRead(qf)).split('\n').forEach((l) => { const m = l.match(/^\s*[-*]\s+(.*?)\s*\(\[\[([^\]|]+)/); if (m) quotes.push([plain(m[1]), m[2]]); });
+    const cv = pg('is-cover'); setIco(h('div', 'alm-cover-i', cv), 'compass'); h('div', 'alm-cover-t', cv, cfg.title || 'Travel Journal'); h('div', 'alm-cover-s', cv, F.sharedOf('pc').map((f) => f.basename).join(', ')); 
+    const who = pg(); h('h3', '', who, 'Who we are'); for (const f of F.sharedOf('pc')) { const r = h('div', 'alm-j-pc', who), fm = c.fm(f); F.face(r, f, 'is-s'); const t = h('div', '', r); h('b', '', t, f.basename); h('span', '', t, [fm.class, fm.ancestry, fm.community].filter(Boolean).map(plain).join(' · ')); }
+    for (const s of sess) {
+      const fm = s.fm, text = await this.app.vault.cachedRead(s.f), a = pg('is-pic'), im = c.bannerFor(s.f, fm, 'session'); const p = h('div', 'alm-j-photo', a); if (im) p.style.backgroundImage = `url("${im}")`; h('div', 'alm-j-date', a, fmtDay(fm['fc-date']) || String(fm.date || '')); h('h3', '', a, s.f.basename.replace(/^Session \d+\s*[–-]\s*/, '')); if (fm.summary) h('p', 'alm-j-lead', a, plain(fm.summary)); if (fm.location) h('div', 'alm-j-place', a, plain(fm.location));
+      const b = pg(), news = F.bullets(text, /what happened|passiert|recap/i).filter((x) => x !== plain(fm.summary)); h('h4', '', b, news.length ? 'What happened' : 'Nothing written down'); news.slice(0, 9).forEach((x) => h('p', 'alm-j-b', b, x)); if (!news.length) h('p', 'alm-j-b', b, 'The ink must have dried up that evening.');
+      const met = asList(fm.npcs).map((n) => c.resolve(n, s.f.path)).filter(Boolean).slice(0, 5); if (met.length) { h('h4', '', b, 'We met'); const r = h('div', 'alm-j-met', b); met.forEach((f) => { const w = h('div', '', r); F.face(w, f, 'is-s'); h('small', '', w, f.basename); }); }
+      const q = quotes.find((x) => x[1] === s.f.basename); if (q) h('div', 'alm-j-q', b, q[0]);
+    }
+    const note = c.files().find((f) => f.basename === 'Althas Map'); if (note) {
+      const d = parseData(await this.app.vault.cachedRead(note)), img = this.app.metadataCache.getFirstLinkpathDest('Althas Map.png', note.path); if (img) {
+        const m = pg('is-map'); h('h3', '', m, 'Where we have been'); const src = this.app.vault.getResourcePath(img), size = await new Promise((r) => { const i = new Image(); i.onload = () => r([i.naturalWidth, i.naturalHeight]); i.onerror = () => r(null); i.src = src; });
+        if (size) { const svg = el_('svg', { viewBox: `60 50 ${size[0] - 120} ${size[1] - 100}` }, m); el_('image', { href: src, width: size[0], height: size[1] }, svg); for (const it of d.items.values()) { if (it.kind !== 'marker' || !TOKENS[(it.style || {}).shape]) continue; const col = (it.style || {}).color || '#a33', P = [...(it.trail || []).filter((q) => q.date).map((q) => q.pt), it.pts[0]]; if (P.length > 1) el_('polyline', { points: P.map((q) => q.join(',')).join(' '), fill: 'none', stroke: col, 'stroke-width': 11, 'stroke-dasharray': '26 18', 'stroke-linejoin': 'round' }, svg); P.forEach((q, i) => el_('circle', { cx: q[0], cy: q[1], r: i === P.length - 1 ? 24 : 12, fill: col, stroke: '#3a2713', 'stroke-width': 6 }, svg)); } }
+      } }
+    const end = pg('is-end'); h('div', 'alm-j-q', end, 'To be continued …'); if (pages.length % 2) pages.splice(pages.length - 1, 0, (() => { const d = document.createElement('div'); d.className = 'alm-page'; return d; })());
+    return pages;
+  }
+  journalBlock(source, el, ctx) {
+    const cfg = this.f.conf(source), box = h('div', 'alm-journal', el); let at = 0, sig = '', turning = false;
+    this.f.live(el, ctx, () => { (async () => {
+      const s = JSON.stringify([this.c.sessions().map((x) => [x.f.path, x.f.stat.mtime]), this.f.sharedOf('pc').map((f) => this.c.fm(f))]); if (s === sig) return; sig = s; const P = await this.journalPages(cfg); box.innerHTML = '';
+      const book = h('div', 'alm-book', box), L = h('div', 'alm-side is-l', book), R = h('div', 'alm-side is-r', book), nav = h('div', 'alm-j-nav', box), back = h('button', '', nav, '@chevron-left'), lab = h('span', '', nav), next = h('button', '', nav, '@chevron-right'), pr = h('button', 'alm-print', nav, '@printer Print / PDF');
+      const put = (w, i) => { w.innerHTML = ''; if (P[i]) w.appendChild(P[i]); }, narrow = () => box.clientWidth < 620, max = () => (narrow() ? P.length - 1 : P.length - 2);
+      const show = () => { book.classList.toggle('is-one', narrow()); at = Math.max(0, Math.min(max(), narrow() ? at : at - (at % 2))); if (narrow()) { L.innerHTML = ''; put(R, at); } else { put(L, at); put(R, at + 1); } lab.textContent = narrow() ? `${at + 1} / ${P.length}` : `${at + 1}–${at + 2} / ${P.length}`; back.disabled = at <= 0; next.disabled = at >= max(); };
+      const turn = (d) => { const n = narrow() ? 1 : 2, to = at + d * n; if (turning || to < 0 || to > max()) return; if (narrow()) { at = to; show(); return; } turning = true;
+        const leaf = h('div', 'alm-leaf' + (d < 0 ? ' is-back' : ''), book), f = h('div', 'alm-lf', leaf), b = h('div', 'alm-lb', leaf); if (d > 0) { f.appendChild(P[at + 1].cloneNode(true)); b.appendChild(P[to].cloneNode(true)); put(R, to + 1); } else { f.appendChild(P[to + 1].cloneNode(true)); b.appendChild(P[at].cloneNode(true)); put(L, to); }
+        requestAnimationFrame(() => requestAnimationFrame(() => leaf.classList.add('is-turned'))); setTimeout(() => { at = to; show(); leaf.remove(); turning = false; }, 820); };
+      back.onclick = () => turn(-1); next.onclick = () => turn(1); L.onclick = () => turn(-1); R.onclick = () => turn(1); pr.onclick = () => this.printPages(P); show(); if (box._ro) box._ro.disconnect(); let w0 = narrow(); box._ro = new ResizeObserver(() => { if (narrow() !== w0) { w0 = narrow(); show(); } }); box._ro.observe(box);
+    })().catch(console.error); });
+  }
+  printPages(P) {
+    const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;width:0;height:0;border:0;left:-9999px'; document.body.appendChild(f); const d = f.contentDocument, css = [...document.styleSheets].map((s) => { try { return [...s.cssRules].map((r) => r.cssText).filter((x) => /alm-|alf-face/.test(x)).join('\n'); } catch (e) { return ''; } }).join('\n');
+    d.open(); d.write('<!doctype html><html><head><title>Travel Journal</title></head><body></body></html>'); d.close(); const st = d.createElement('style'); st.textContent = css + '\n@page{size:A5;margin:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0}.alm-page{width:148mm!important;height:209mm!important;break-after:page;box-sizing:border-box}'; d.head.appendChild(st); P.forEach((p) => d.body.appendChild(d.importNode(p, true)));
+    setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 60000); }, 1200);
+  }
+
+  // ---------- 9. tarot: ```althas-tarot ----------
+  tarotDeck() { const C = this.c, D = []; const add = (type, ok) => this.f.sharedOf(type).sort((a, b) => a.basename.localeCompare(b.basename)).forEach((f) => D.push({ f, type, fm: C.fm(f), up: ok(C.fm(f)) })); add('pc', () => true); add('nation', () => true); add('npc', () => true); add('location', (m) => m.visited === true); return D.map((x, i) => Object.assign(x, { n: i })); }
+  tarotCard(parent, x, o) {
+    const nat = this.f.nationOf(x.f, x.fm), ns = nationStyle(nat), w = h('div', 'alm-tarot' + (x.up ? '' : ' is-down'), parent); w.style.setProperty('--nat', ns.color); const inn = h('div', 'alm-t-in', w), a = h('div', 'alm-t-front', inn), b = h('div', 'alm-t-back', inn);
+    if (x.up) {
+      h('div', 'alm-t-no', a, x.n === 0 ? '0' : roman(x.n)); const art = h('div', 'alm-t-art', a), src = this.f.portraitOf(x.f) || (x.type === 'npc' || x.type === 'pc' ? null : this.c.bannerFor(x.f, x.fm, x.type)); if (src) art.style.backgroundImage = `url("${src}")`; else { art.classList.add('is-blank'); setIco(art, x.type === 'pc' ? 'drama' : 'user-round'); } for (const k of ['tl', 'tr', 'bl', 'br']) setIco(h('i', 'alm-t-c is-' + k, a), ns.icon); h('div', 'alm-t-name', a, x.f.basename);
+      const rows = { npc: [x.fm.role, x.fm.attitude, x.fm.status], pc: [x.fm.class, x.fm.ancestry, x.fm.community], nation: [x.fm.government, tensionWord(this.f.tension(x.f).t)], location: [x.fm.kind, x.fm.region] }[x.type].map(plain).filter(Boolean); h('div', 'alm-t-bn', b, x.f.basename); rows.forEach((r) => h('div', 'alm-t-r', b, r)); if (nat && x.type !== 'nation') h('div', 'alm-t-r', b, nat); const op = h('button', '', b, '@arrow-up-right Open'); op.onclick = (e) => { e.stopPropagation(); this.f.go(x.f, e); };
+    } else { a.classList.add('is-cover'); setIco(h('div', 'alm-t-q', a), 'moon-star'); h('div', 'alm-t-name', a, o && o.label ? o.label : 'not visited yet'); }
+    w.onclick = () => { if (x.up) w.classList.toggle('is-flipped'); }; return w;
+  }
+  tarotBlock(source, el, ctx) {
+    const box = h('div', 'alm-deck', el); let show = 'all', spread = null, sig = '';
+    const draw = (force) => {
+      const D = this.tarotDeck(), s = JSON.stringify(D.map((x) => [x.f.path, x.fm])); if (s === sig && !force) return; sig = s; box.innerHTML = ''; const bar = h('div', 'alm-deck-bar', box), up = D.filter((x) => x.up);
+      for (const [k, l] of [['all', 'All'], ['pc', 'Party'], ['npc', 'People'], ['nation', 'Nations'], ['location', 'Places']]) { const b = h('button', show === k ? 'is-active' : '', bar, l); b.onclick = () => { show = k; draw(true); }; } h('span', 'alm-hint', bar, `${up.length} of ${D.length} collected`); const r = h('button', 'mod-cta', bar, '@sparkles Draw three'); r.title = 'What do the cards say about tonight?';
+      r.onclick = () => { const p = up.slice(); spread = []; while (spread.length < 3 && p.length) spread.push(p.splice(Math.floor(Math.random() * p.length), 1)[0]); draw(true); };
+      if (spread && spread.length) { const S = h('div', 'alm-spread', box); spread.forEach((x, i) => { const w = h('div', '', S); h('small', '', w, ['What was', 'What is', 'What comes'][i]); const c = this.tarotCard(w, x); c.classList.add('is-dealt'); c.style.animationDelay = i * 0.35 + 's'; }); const x = h('button', 'alm-quiet', S, '@x'); x.title = 'Put them back'; x.onclick = () => { spread = null; draw(true); }; }
+      const g = h('div', 'alm-deck-grid', box); D.filter((x) => show === 'all' || x.type === show).forEach((x) => this.tarotCard(g, x));
+    };
+    this.f.live(el, ctx, () => draw(false));
+  }
+
+  // ---------- 10. DM cockpit: ```althas-dm ----------
+  dmBlock(source, el, ctx) {
+    const box = h('div', 'alm-dm', el), F = this.f, C = this.c; let run = 0, sig = '';
+    const render = async () => {
+      const my = ++run, sess = C.sessions(), last = sess[sess.length - 1], hooks = last ? F.bullets(await this.app.vault.cachedRead(last.f), /hooks|open threads/i) : [], questions = await F.openQuestions(), know = []; for (const f of F.sharedOf('npc')) know.push([f, F.bullets(await this.app.vault.cachedRead(f), /party knows/i)]); if (my !== run) return;
+      const ql = F.sharedOf('quest').filter((f) => /^open/i.test(String(C.fm(f).status || 'open'))), letters = [...F.privateOf('letter'), ...F.sharedOf('letter')].filter((f) => !/^Example\b/.test(f.basename)), pcs = F.sharedOf('pc'), s = JSON.stringify([hooks, questions, know.map(([f, k]) => [f.path, C.fm(f), k]), ql.map((f) => f.path), letters.map((f) => C.fm(f)), pcs.map((f) => C.fm(f)), last && last.fm]); if (s === sig) return; sig = s; box.innerHTML = '';
+      const act = h('div', 'alt-actions', box), btn = (ic, l, fn, cta) => { const b = h('button', 'alt-action' + (cta ? ' is-primary' : ''), act); setIco(b, ic); h('span', '', b, l); b.onclick = fn; }; btn('mail', 'Write a letter', () => this.privateLetter().catch(console.error), true); btn('user', 'New person', () => C.quickNew('npc')); btn('timer', 'New clock', () => C.quickNew('clock')); btn('clapperboard', 'Previously on …', () => F.playIntro());
+      this.plugin.table.bar(box); const g = h('div', 'alm-dm-grid', box), card = (ic, t, wide) => { const d = h('div', 'alm-dm-card' + (wide ? ' is-wide' : ''), g), x = h('div', 'alm-dm-h', d); setIco(x, ic); h('span', '', x, t); return h('div', 'alm-dm-b', d); }, li = (p, t, f, sub) => { const r = h('div', 'alm-dm-l' + (f ? ' is-link' : ''), p); h('span', '', r, t); if (sub) h('small', '', r, sub); if (f) r.onclick = (e) => F.go(f, e); }, none = (p, t) => h('div', 'alm-hint', p, t);
+      let b = card('drama', 'The characters', true); const row = h('div', 'alm-dm-pcs', b); for (const f of pcs) { const m = C.fm(f), w = h('div', 'alm-dm-pc', row); F.face(w, f, 'is-s'); const t = h('div', '', w); h('b', '', t, f.basename); h('small', '', t, [m.class && `${plain(m.class)}${m.subclass ? ' (' + plain(m.subclass) + ')' : ''}`, m.level && 'level ' + m.level, m.player].filter(Boolean).join(' · ')); w.onclick = (e) => F.go(f, e); }
+      b = card('compass', 'Open threads'); ql.forEach((f) => li(b, f.basename, f, 'quest')); hooks.filter((x) => !ql.some((f) => f.basename === x)).forEach((x) => li(b, x)); if (!ql.length && !hooks.length) none(b, 'No open threads.');
+      b = card('circle-help', 'What they wonder about'); questions.slice(0, 8).forEach((x) => li(b, x)); if (!questions.length) none(b, 'No open questions.');
+      b = card('eye', 'What the party knows'); for (const [f, k] of know) li(b, f.basename, f, k.join(' · ') || 'nothing yet');
+      b = card('mail', 'Letters'); letters.forEach((f) => { const m = C.fm(f), st = F.letterState(m); li(b, f.basename, f, st === 'open' ? 'opened by ' + plain(m.opened_by) : st === 'sealed' ? 'sealed, waiting' : f.path.startsWith((C.privateRoot() || '\0') + '/') ? 'your draft – nobody else sees it' : 'draft in the shared folder – the others can read it'); }); if (!letters.length) none(b, 'None sent yet.');
+    };
+    F.live(el, ctx, () => { render().catch(console.error); });
+  }
+  // the DM writes in the private folder; sealing hands the letter over
+  async privateLetter() {
+    const n = await this.ask('What is the letter called?', '', 'A note under the door'); if (!n) return; const dir = await this.c.privDir('Letters'); if (!dir) { new Notice('No private folder yet'); return; } await this.c.ensureFolder(dir);
+    const f = await this.app.vault.create(this.c.uniquePath(dir, safeName(n)), `---\n${yamlOf(KINDS_NEW.letter.fm(n))}\ntags:\n  - letter\n---\n# ${n}\n\n`); await this.app.workspace.getLeaf(false).openFile(f);
+  }
+  async makeCockpit() {
+    const root = this.c.privateRoot(); if (root === null) { new Notice('No private folder yet'); return; } const p = this.c.join(root, 'DM Cockpit.md');
+    if (!this.app.vault.getAbstractFileByPath(p)) await this.app.vault.create(p, DM_NOTE); this.c.open(p);
+  }
+
+  install() {
+    const p = this.plugin, B = (n, fn) => p.registerMarkdownCodeBlockProcessor('althas-' + n, (s, el, ctx) => fn.call(this, s, el, ctx));
+    B('clocks', this.clocksBlock); B('board', this.boardBlock); B('bets', this.betsBlock); B('bonds', this.bondsBlock); B('journal', this.journalBlock); B('tarot', this.tarotBlock); B('dm', this.dmBlock);
+    for (const k of ['board', 'bets', 'bonds']) p.registerMarkdownCodeBlockProcessor(`althas-${k}-data`, (s, el) => { h('div', 'am-databox', el, 'Saved automatically – change things above, not here.'); });
+    p.addCommand({ id: 'dm-cockpit', name: 'Open my DM cockpit (makes one if needed)', callback: () => this.makeCockpit().catch(console.error) });
+  }
+}
+const DM_NOTE = `---
+type: home-dm
+tags:
+  - private
+  - dm
+cssclasses:
+  - dashboard
+---
+\`\`\`althas-hero
+image: Campaign Start Banner.jpg
+kicker: Behind the screen
+title: DM Cockpit
+\`\`\`
+
+\`\`\`althas-stats
+show: next, today, sessions, quests, questions, npcs
+\`\`\`
+
+\`\`\`althas-banners
+\`\`\`
+
+\`\`\`althas-dm
+\`\`\`
+
+\`\`\`althas-clocks
+\`\`\`
+
+## My notes for the next session
+- 
+`;
+
+// ===================== Tabletop Simulator: put things on the table, and let the table write back =====================
+// Uses the game's own editor connection (only on this computer): we talk to port 39999, the game answers on 39998.
+const TTS_BASE = 'https://raw.githubusercontent.com/echoisablub/althas-obsidian/main/tts/';
+const luaStr = (s) => '"' + String(s === undefined || s === null ? '' : s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, '\\n').replace(/[\0\r]/g, '') + '"';
+const LUA_LETTER = `-- Althas letter: the text is in the GM notes, so only the GM can read it before the seal is broken
+function onLoad()
+  self.createButton({click_function='breakSeal', function_owner=self, label='', position={0,0.3,0.1}, width=420, height=420, color={0,0,0,0}, tooltip='Break the seal'})
+end
+function breakSeal(obj, color)
+  local text, title, pos = self.getGMNotes(), self.getName(), self.getPosition()
+  broadcastToAll((Player[color].steam_name or color) .. ' breaks the seal of "' .. title .. '"', {0.91,0.74,0.35})
+  spawnObject({type='Notecard', position={pos.x, pos.y+2, pos.z}, rotation={0,180,0}, scale={1.6,1.6,1.6}, sound=true, callback_function=function(o) o.setName(title) o.setDescription(text) end})
+  self.destruct()
+end`;
+const LUA_SCRIBE = `-- Althas scribe: type a line, press what it is. Obsidian picks it up; a copy stays in this object's description.
+txt = ''
+function onLoad()
+  self.createInput({input_function='typed', function_owner=self, label='Write it down ...', position={0,0.15,-0.32}, width=2700, height=420, font_size=150, alignment=2, scale={0.33,1,0.33}, value=''})
+  local names = {{'happened','Happened'},{'people','Person'},{'places','Place'},{'leads','Lead'},{'loot','Loot'},{'quotes','Quote'},{'questions','Question'}}
+  for i, n in ipairs(names) do
+    local row = i <= 4 and 0 or 1
+    local col = row == 0 and (i - 2.5) or (i - 6)
+    self.createButton({click_function='k_' .. n[1], function_owner=self, label=n[2], position={col * 0.47, 0.15, 0.12 + row * 0.27}, width=620, height=290, font_size=130, scale={0.33,1,0.33}, color={0.86,0.75,0.52}, font_color={0.2,0.13,0.05}})
+  end
+end
+function typed(obj, color, value, editing) txt = value end
+function send(kind, color)
+  if txt == nil or txt == '' then broadcastToColor('Write something first.', color, {1,1,1}) return end
+  local who = Player[color].steam_name or color
+  sendExternalMessage({althas='log', kind=kind, by=who, text=txt})
+  self.setDescription(self.getDescription() .. '[' .. kind .. '] ' .. txt .. ' (' .. who .. ')\\n')
+  broadcastToAll(who .. ' noted: ' .. txt, {0.91,0.74,0.35})
+  txt = '' self.editInput({index=0, value=''})
+end
+function k_happened(o,c) send('happened',c) end
+function k_people(o,c) send('people',c) end
+function k_places(o,c) send('places',c) end
+function k_leads(o,c) send('leads',c) end
+function k_loot(o,c) send('loot',c) end
+function k_quotes(o,c) send('quotes',c) end
+function k_questions(o,c) send('questions',c) end`;
+const ttsObj = (Name, o) => Object.assign({ Name, Transform: Object.assign({ posX: 0, posY: 3, posZ: 0, rotX: 0, rotY: 180, rotZ: 0, scaleX: 1, scaleY: 1, scaleZ: 1 }, o.T || {}), Nickname: '', Description: '', GMNotes: '', ColorDiffuse: { r: 1, g: 1, b: 1 }, Locked: false, Grid: false, Snap: false, Autoraise: true, Sticky: true, Tooltip: true, GridProjection: false, HideWhenFaceDown: false, Hands: false, LuaScript: '', LuaScriptState: '', XmlUI: '' }, (() => { const q = Object.assign({}, o); delete q.T; return q; })());
+const ttsImage = (url, back, wide) => ({ ImageURL: url, ImageSecondaryURL: back || '', ImageScalar: 1, WidthScale: wide || 0 });
+const ttsTile = (name, url, o) => ttsObj('Custom_Tile', Object.assign({ Nickname: name, CustomImage: Object.assign(ttsImage(url, (o || {}).back), { CustomTile: { Type: 0, Thickness: 0.1, Stackable: false, Stretch: true } }) }, (() => { const q = Object.assign({}, o); delete q.back; return q; })()));
+const ttsLetter = (title, text, nation) => ttsTile(title, TTS_BASE + 'letters/' + (NATION_STYLE[nation] ? nation : 'Plain') + '.png', { GMNotes: text, LuaScript: LUA_LETTER, T: { scaleX: 2.2, scaleZ: 2.2 } });
+const ttsBanner = (n) => { const mk = (i) => ttsObj('Figurine_Custom', { Nickname: n, Description: ['At peace', 'Uneasy', 'Smouldering', 'At war'][i - 1], GMNotes: 'althas:banner:' + n, CustomImage: ttsImage(`${TTS_BASE}banners/${n}-${i}.png`), T: { scaleX: 1.5, scaleY: 1.5, scaleZ: 1.5 } }); const o = mk(1); o.States = { 2: mk(2), 3: mk(3), 4: mk(4) }; return o; };
+const ttsScribe = () => ttsTile('Scribe', TTS_BASE + 'scribe.jpg', { LuaScript: LUA_SCRIBE, Description: '', T: { scaleX: 3, scaleZ: 3 } });
+
+class Table {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.f = plugin.features; }
+  get on() { return !!this.plugin.settings.tts; }
+  net() { try { return (window.require || require)('net'); } catch (e) { return null; } }
+  run(script) {
+    const net = this.net(); if (!net) { new Notice('This works in Obsidian on a computer only.'); return Promise.resolve(false); }
+    return new Promise((res) => { let done = false; const end = (ok) => { if (!done) { done = true; res(ok); } }, s = net.connect({ host: '127.0.0.1', port: 39999 }, () => { s.end(JSON.stringify({ messageID: 3, guid: '-1', script }), () => end(true)); }); s.on('error', () => { if (!done) new Notice('Tabletop Simulator is not reachable. Start it on this computer and load your table first.', 7000); end(false); }); s.setTimeout(4000, () => { s.destroy(); end(false); }); });
+  }
+  spawn(o) { return this.run(`spawnObjectJSON({json=${luaStr(JSON.stringify(o))}, position={math.random(-5,5), 4, math.random(-4,4)}})`); }
+  async connect(on) {
+    this.plugin.settings.tts = on; await this.plugin.saveSettings(); if (on) this.listen(); else this.stop(); this.c.applyHeaders(false); new Notice(on ? 'Table connected. Notes now have a "send to table" button.' : 'Table disconnected.');
+    document.querySelectorAll('.alt-header').forEach((e) => { e.dataset.sig = ''; }); this.c.applyHeaders(false);
+  }
+  listen() {
+    const net = this.net(); if (!net || this.server) return;
+    const srv = net.createServer((s) => { let b = ''; s.setEncoding('utf8'); s.on('data', (d) => { b += d; if (b.length > 4e6) s.destroy(); }); s.on('error', () => {}); s.on('end', () => { let m; try { m = JSON.parse(b); } catch (e) { return; } this.message(m).catch(console.error); }); });
+    srv.on('error', (e) => { this.server = null; if (e.code === 'EADDRINUSE') new Notice('Another program (a script editor?) is already listening to Tabletop Simulator. Notes from the table will not arrive.', 9000); }); srv.listen(39998, '127.0.0.1'); this.server = srv;
+  }
+  stop() { if (this.server) { try { this.server.close(); } catch (e) { /* closed */ } this.server = null; } }
+  async message(m) {
+    if (m.messageID === 3 && m.error) { console.error('Tabletop Simulator:', m.error); new Notice('Tabletop Simulator reports: ' + String(m.error).slice(0, 160)); return; }
+    const x = m.messageID === 4 && m.customMessage; if (!x || x.althas !== 'log' || typeof x.text !== 'string') return;
+    const H = { happened: 'What happened', people: 'People', places: 'Places', leads: 'Leads & quests', loot: 'Loot / gold', quotes: 'Quotes', questions: 'Questions for next time' }, head = H[x.kind] || H.happened, by = plain(String(x.by || '')).slice(0, 40); let t = x.text.replace(/\s+/g, ' ').trim().slice(0, 500); if (!t) return; if (x.kind === 'quotes') t = `"${t.replace(/^"|"$/g, '')}"` + (/—|–\s*\w+$/.test(t) ? '' : by ? ` — noted by ${by}` : '');
+    // names of notes that exist become links
+    if (x.kind !== 'quotes') for (const f of [...this.f.sharedOf('npc'), ...this.f.sharedOf('location'), ...this.f.sharedOf('quest')]) if (!t.includes('[[') || !t.includes(f.basename)) { const i = t.indexOf(f.basename); if (i >= 0 && t.slice(Math.max(0, i - 2), i) !== '[[') t = t.slice(0, i) + `[[${f.basename}]]` + t.slice(i + f.basename.length); }
+    const f = await this.log(true); await this.app.vault.process(f, (s) => { const L = s.split('\n'); let i = L.findIndex((l) => l.trim() === '## ' + head); if (i < 0) return s.replace(/\s*$/, '\n\n') + `## ${head}\n- ${t}\n`; let j = L.findIndex((l, k) => k > i && /^##? /.test(l)); if (j < 0) j = L.length; while (j > i + 1 && /^\s*-?\s*$/.test(L[j - 1])) j--; L.splice(j, 0, '- ' + t); return L.join('\n'); }); new Notice(`From the table: ${t}`);
+  }
+  async log(make) {
+    const shared = this.c.sharedRoot(); if (shared === null) return null; const p = this.c.join(shared, '01 Sessions/Table Log.md'), f = this.app.vault.getAbstractFileByPath(p); if (f || !make) return f;
+    await this.c.ensureFolder(this.c.join(shared, '01 Sessions')); return this.app.vault.create(p, '---\ntype: index\ntags:\n  - table\n---\n# Table Log\n\n> Lines written on the Scribe board in Tabletop Simulator. *Finish session* sorts them into the session note and empties this page.\n');
+  }
+  async mergeLog(L) { const f = await this.log(false); if (!f) return; const T = this.c.parseLive((await this.app.vault.read(f)).replace(/^---\n[\s\S]*?\n---\n?/, '')); for (const k of ['happened', 'people', 'places', 'leads', 'loot', 'quotes', 'questions']) for (const x of T[k] || []) { L[k] = L[k] || []; if (!L[k].includes(x)) L[k].push(x); } this._merged = f; }
+  async clearLog() { const f = this._merged; this._merged = null; if (f) await this.app.vault.process(f, (t) => { const fm = (t.match(/^---\n[\s\S]*?\n---\n?/) || [''])[0]; return fm + t.slice(fm.length).split('\n').filter((l) => !/^\s*-\s/.test(l) && !/^## /.test(l)).join('\n').replace(/\n{3,}/g, '\n\n'); }); }
+
+  // ---------- sending ----------
+  async objectFor(f) {
+    const fm = this.c.fm(f) || {}, body = plain2((await this.app.vault.cachedRead(f)));
+    if (fm.type === 'letter') return ttsLetter(plain(fm.from) ? 'Letter from ' + plain(fm.from) : 'A sealed letter', (this.f.c.titleOf(f) !== f.basename ? this.f.c.titleOf(f) + '\n\n' : '') + body, this.f.linkNames(fm.nation)[0]);
+    const own = /^https:\/\//.test(String(fm.tts_image || '')) ? fm.tts_image : null; let art = null; for (const v of [fm.banner]) { const l = linkText(v); if (l) art = l.path.split('/').pop().replace(/ Banner\.jpg$/, ''); }
+    const nat = this.f.nationOf(f, fm); if (!art) art = nat || 'Althas'; const facts = [fm.role, fm.government, fm.kind, fm.status && fm.type === 'npc' ? fm.status : '', nat && fm.type !== 'nation' ? nat : '', fm.value ? 'Worth ' + fm.value : ''].map(plain).filter(Boolean).join(' · ');
+    return ttsTile(f.basename, own || TTS_BASE + 'art/' + encodeURIComponent(art.replace(/ /g, '_')) + '.jpg', { Description: facts, T: { scaleX: 2.4, scaleZ: 2.4 }, LuaScript: `function onLoad() self.createButton({click_function='nothing', function_owner=self, label=self.getName(), position={0,0.15,0.36}, width=0, height=0, font_size=95, font_color={1,1,1}}) end\nfunction nothing() end` });
+  }
+  async send(f) { const o = await this.objectFor(f); if (await this.spawn(o)) new Notice(`"${f.basename}" is on the table.`); }
+  async box() { const ok = await this.run(`WebRequest.get(${luaStr(TTS_BASE + 'box-object.json')} .. '?' .. os.time(), function(r) if r.is_error then broadcastToAll('Althas box: ' .. r.error) return end spawnObjectJSON({json=r.text, position={0,3,0}}) broadcastToAll('The Althas box is on the table.') end)`); if (ok) new Notice('The Althas box is on its way.'); }
+  async banners() { const S = this.f.nations().map((f) => { const t = this.f.tension(f).t; return `[${luaStr(f.basename)}]=${t >= 9 ? 4 : t >= 5 ? 3 : t >= 1 ? 2 : 1}`; }); if (await this.run(`local want={${S.join(',')}} local n=0 for _,o in ipairs(getAllObjects()) do local b=o.getGMNotes():match('^althas:banner:(.+)$') if b and want[b] and o.getStateId()>0 then n=n+1 if o.getStateId()~=want[b] then o.setState(want[b]) end end end if n==0 then broadcastToAll('Take the banners out of the Althas box first.') end`)) new Notice('Banners on the table updated.'); }
+  sendButton(f, box) { if (!this.on) return; const b = h('a', 'alt-props-btn alm-send', box, '@dices'); b.title = 'Send to the table (Tabletop Simulator)'; b.onclick = (e) => { e.preventDefault(); this.send(f).catch(console.error); }; }
+  bar(parent) {
+    const d = h('div', 'alm-table', parent); setIco(h('span', '', d), 'dices'); h('b', '', d, 'Tabletop Simulator'); const B = (ic, l, fn, t) => { const b = h('button', '', d, `@${ic} ${l}`); b.title = t; b.onclick = () => { Promise.resolve(fn()).catch(console.error); }; return b; };
+    if (!this.on) { h('span', 'alm-hint', d, 'Only on the computer that hosts the table.'); B('plug', 'Connect', async () => { await this.connect(true); d.replaceWith(this.bar(parent)); }, 'Start Tabletop Simulator first'); }
+    else { B('package-open', 'Althas box', () => this.box(), 'Map, cards, banners, figures, wiki tablet and scribe'); B('flame', 'Update banners', () => this.banners(), 'Sets the burning banners to the tension in the notes'); B('unplug', 'Disconnect', async () => { await this.connect(false); d.replaceWith(this.bar(parent)); }, 'Stop listening'); }
+    return d;
+  }
+  install() {
+    const p = this.plugin; p.addCommand({ id: 'tts-connect', name: 'Table: connect / disconnect Tabletop Simulator', callback: () => this.connect(!this.on).catch(console.error) });
+    p.addCommand({ id: 'tts-box', name: 'Table: put the Althas box down', callback: () => this.box().catch(console.error) }); p.addCommand({ id: 'tts-banners', name: 'Table: update the burning banners', callback: () => this.banners().catch(console.error) });
+    p.addCommand({ id: 'tts-send', name: 'Table: send this note', checkCallback: (chk) => { const f = this.app.workspace.getActiveFile(), ok = f && this.on && ['npc', 'pc', 'location', 'nation', 'item', 'event', 'letter', 'lore'].includes((this.c.fm(f) || {}).type); if (!chk && ok) this.send(f).catch(console.error); return !!ok; } });
+    p.registerMarkdownCodeBlockProcessor('althas-table', (s, el) => { this.bar(el); }); if (this.on) this.listen(); p.register(() => this.stop());
+  }
+}
+// readable text of a note: no properties, no title, no markup
+const plain2 = (t) => String(t).replace(/^---\n[\s\S]*?\n---\n?/, '').replace(/^\s*(!\[\[[^\]]*\]\]\s*)?# .*\n/, '').replace(/```[\s\S]*?```/g, '').replace(/!\[\[[^\]]*\]\]/g, '').replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/^#+\s+/gm, '').replace(/[*_`]/g, '').replace(/\n{3,}/g, '\n\n').trim();
+
 module.exports = AlthasMapPlugin;
-module.exports._test = { parseData, serialize, writeBlock, ensureDefaults, MapView, fmtDate, Companion, FinishModal, DateModal, KindModal, Features, PosterModal, SellModal };
+module.exports._test = { parseData, serialize, writeBlock, ensureDefaults, MapView, fmtDate, Companion, FinishModal, DateModal, KindModal, Features, More, Table, ttsTile, ttsObj, ttsBanner, ttsScribe, ttsLetter, ttsImage, TTS_BASE, LUA_LETTER, LUA_SCRIBE, CHAR_ICONS, PosterModal, SellModal };

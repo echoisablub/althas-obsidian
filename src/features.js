@@ -211,7 +211,7 @@ class Features {
         const s = nationStyle(n), b = h('button', 'alf-sealpick' + ((nat || '') === n ? ' is-on' : ''), r); b.style.setProperty('--nat', s.color); setIco(b, n ? s.icon : 'feather'); b.title = n || 'No nation';
         b.onclick = (e) => { e.preventDefault(); set((q) => { q.nation = n ? `[[${n}]]` : ''; }); };
       }
-      const go = h('button', 'mod-cta alf-sealbtn', r, '@stamp Seal the letter'); go.onclick = (e) => { e.preventDefault(); set((q) => { q.sealed = true; delete q.opened_by; delete q.opened_on; }); };
+      const root = this.c.sharedRoot(), priv = root !== null && !f.path.startsWith(root + '/'), go = h('button', 'mod-cta alf-sealbtn', r, priv ? '@send Seal and give to the party' : '@stamp Seal the letter'); go.onclick = (e) => { e.preventDefault(); set((q) => { q.sealed = true; delete q.opened_by; delete q.opened_on; }).then(async () => { if (!priv) return; const dir = this.c.join(root, '04 Quests & Plans/Letters'); await this.c.ensureFolder(dir); await this.app.fileManager.renameFile(f, this.c.uniquePath(dir, f.basename)); new Notice('The letter is with the party now.'); }).catch(console.error); };
       return;
     }
     if (st === 'open') { h('div', 'alf-opened', box, `Opened by ${plain(fm.opened_by)}${fm.opened_on ? ' · ' + fm.opened_on : ''}`); return; }

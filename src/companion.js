@@ -10,20 +10,20 @@ const TYPE_INFO = {
   countdown: { icon: 'hourglass', label: 'Countdown' }, live: { icon: 'zap', label: 'Live notes' },
   party: { icon: 'users', label: 'Our party' }, frame: { icon: 'flag', label: 'Campaign frame' }, map: { icon: 'map', label: 'Map' },
   index: { icon: 'library', label: 'Overview' }, 'wiki-home': { icon: 'book-open', label: 'Wiki' }, credits: { icon: 'image', label: 'Credits' },
-  letter: { icon: 'mail', label: 'Letter' }, courier: { icon: 'newspaper', label: 'Newspaper' }, market: { icon: 'coins', label: 'Information market' },
+  letter: { icon: 'mail', label: 'Letter' }, clock: { icon: 'timer', label: 'Clock' }, courier: { icon: 'newspaper', label: 'Newspaper' }, market: { icon: 'coins', label: 'Information market' },
   readme: { icon: 'book-open', label: 'Guide' }, setup: { icon: 'book-open', label: 'Guide' }, tool: { icon: 'dices', label: 'Tool' },
   secrets: { icon: 'lock', label: 'Spoilers' }, secret: { icon: 'lock', label: 'Secret' }, 'pc-private': { icon: 'drama', label: 'Private character notes' },
   'pc-story': { icon: 'scroll-text', label: 'Backstory' }, reputation: { icon: 'scale', label: 'Standing' }, moodboard: { icon: 'image', label: 'Moodboard' },
   'party-note': { icon: 'users', label: 'Private note' }, 'npc-private': { icon: 'user', label: 'Private contact' }, note: { icon: 'scroll-text', label: 'Note' },
 };
-const NO_HEADER = new Set(['home', 'briefing']); // these have their own big picture (althas-hero)
+const NO_HEADER = new Set(['home', 'home-dm', 'briefing']); // these have their own big picture (althas-hero)
 // The picture a note gets when it has no `banner:` of its own. Names are files in Assets/Banners (without " Banner.jpg").
 const ART = {
   npc: 'People', pc: 'The Party', party: 'The Party', session: ['Mapmaker', 'Campaign Start', 'Five Banners', 'Parlay Point', 'Moonlit Sea', 'Breakwater Sound'],
   event: 'Armistice', lore: 'Chronicle', quest: 'Night Quay', item: 'Old Ledger', rumor: 'Night Quay', favour: 'Card Sharps', contact: 'Card Sharps',
   countdown: 'Lightning Valley', live: 'Quotes', frame: 'Five Banners', map: 'Mapmaker', index: 'Chronicle', secrets: 'Alchemist', secret: 'Alchemist',
   'pc-private': 'Beacon Heights', 'pc-story': 'Moonlit Sea', reputation: 'Council', moodboard: 'Nysa', 'party-note': 'The Party', 'npc-private': 'Card Sharps',
-  letter: 'Old Ledger', courier: 'Council', market: 'Card Sharps', readme: 'Quiet Harbour', setup: 'Quiet Harbour', tool: 'Quiet Harbour', note: 'Moonlit Sea',
+  letter: 'Old Ledger', clock: 'Lightning Valley', courier: 'Council', market: 'Card Sharps', readme: 'Quiet Harbour', setup: 'Quiet Harbour', tool: 'Quiet Harbour', note: 'Moonlit Sea',
 };
 const ART_PLACE = [[/port|harbou?r|dock|town|city|settlement|village/, 'Roseport'], [/fort|keep|castle|outpost|tower/, 'Last Fortress'], [/mount|peak|height|hill/, 'Mount Arvold'], [/forest|wood/, 'Sempiternal Woods'],
   [/lake|river/, 'Shimmerlake'], [/bay|cove|coast|headland/, 'Sunset Cove'], [/sea|ocean|sound/, 'Breakwater Sound'], [/isle|island/, 'Stonelayer Isle'], [/field|farm|plain/, 'Blessed Fields'], [/valley/, 'Lightning Valley'], [/ruin|temple|church|chapel/, 'Faintwatch']];
@@ -50,6 +50,7 @@ const KINDS_NEW = {
   quest: { label: 'Quest / lead', icon: 'compass', shared: '04 Quests & Plans/Quests', fm: () => ({ type: 'quest', status: 'open', giver: '', faction: [], reward: '', started: today(), secret: false }), body: '## What we know\n- \n\n## Progress\n' },
   item: { label: 'Loot / item', icon: 'gem', shared: '04 Quests & Plans/Loot', fm: () => ({ type: 'item', holder: '', found_in: '', found_at: '', value: '', secret: false }), body: '## Where we got it\n- \n\n## What we know about it\n- \n\n## Who carries it\n- \n' },
   event: { label: 'Event (with date)', icon: 'calendar-days', shared: '03 World/Events', date: true, fm: (n, d) => ({ type: 'event', 'fc-calendar': 'Althas', 'fc-date': d, 'fc-end': d, 'fc-category': 'events', 'fc-display-name': n, importance: 'medium', secret: false }), body: '## What happened\n- \n' },
+  clock: { label: 'Clock (fills up)', icon: 'timer', shared: '04 Quests & Plans/Clocks', fm: () => ({ type: 'clock', progress: 0, size: 6, done: false }), body: '## What happens when it is full\n- \n' },
   letter: { label: 'Letter (sealed)', icon: 'mail', shared: '04 Quests & Plans/Letters', fm: () => ({ type: 'letter', from: '', to: 'The party', nation: '', sealed: false }), body: 'Write the letter here. Then pick a seal at the top and press "Seal the letter".\n' },
   lore: { label: 'Lore / history', icon: 'scroll-text', shared: '03 World/Lore', fm: () => ({ type: 'lore', secret: false }), body: '' },
   rumor: { label: 'Rumor (private)', icon: 'message-circle-question', priv: 'Rumors', fm: () => ({ type: 'rumor', source: '', about: [], heard_in: '', heard_on: today(), truth: 'unknown', value: '', sold_to: [] }), body: '' },
@@ -318,7 +319,7 @@ class Companion {
       }
     }
     const feat = this.plugin.features;
-    if (feat) { if (type === 'letter') { add('From', fm.from); add('To', fm.to); feat.letterHeader(f, fm, box); } if (type === 'npc') feat.posterButton(f, fm, box); feat.mood(null, f, fm, box); }
+    if (feat) { if (type === 'letter') { add('From', fm.from); add('To', fm.to); feat.letterHeader(f, fm, box); } if (type === 'npc') feat.posterButton(f, fm, box); if (this.plugin.table && ['npc', 'pc', 'location', 'nation', 'item', 'event', 'letter', 'lore'].includes(type)) this.plugin.table.sendButton(f, box); feat.mood(null, f, fm, box); }
     if (!grid.childElementCount) grid.remove();
     if (!sub.textContent) sub.remove();
     return box;
@@ -517,7 +518,7 @@ class Companion {
     await this.createKind(r.kind, f.basename, r.date, f);
   }
   actionsBlock(source, el) {
-    const box = h('div', 'alt-actions', el);
+    let box = h('div', 'alt-actions', el);
     const items = source.split('\n').map((l) => l.trim()).filter(Boolean);
     for (const it of items) {
       let label, icon, fn;
@@ -529,6 +530,7 @@ class Companion {
       else if (it === 'briefing') { label = 'Briefing'; icon = 'key-round'; fn = () => this.open('Briefing'); }
       else if (it.includes('|')) { const [l, target, ic] = it.split('|').map((x) => x.trim()); label = l; icon = ic || 'file-text'; fn = (e) => this.app.workspace.openLinkText(target || l, '', e && (e.metaKey || e.ctrlKey)); }
       else if (it === '---') { h('span', 'alt-action-sep', box); continue; }
+      else if (/^more\b/i.test(it)) { const b = h('button', 'alt-action is-link', box), m = h('div', 'alt-actions alt-more', el); setIco(b, 'chevron-down'); h('span', '', b, it.replace(/^more:?\s*/i, '') || 'More'); m.style.display = 'none'; b.onclick = (e) => { e.preventDefault(); const on = m.style.display === 'none'; m.style.display = on ? '' : 'none'; b.classList.toggle('is-open', on); }; box = m; continue; }
       else continue;
       const b = h('button', 'alt-action' + (it === 'live' ? ' is-primary' : it.includes('|') ? ' is-link' : ''), box); setIco(b, icon); h('span', '', b, label);
       b.onclick = (e) => { e.preventDefault(); fn(e); };
@@ -556,7 +558,7 @@ class Companion {
   }
   async finishSession(live) {
     const shared = this.sharedRoot(); if (shared === null) { new Notice('Home (Party) not found – is the Shared folder there?'); return; }
-    const L = this.parseLive(await this.app.vault.read(live));
+    const L = this.parseLive(await this.app.vault.read(live)); await this.plugin.table.mergeLog(L);
     const sess = this.sessions(), last = sess[sess.length - 1];
     const mapNote = this.files().find((f) => f.basename === 'Althas Map');
     let mapToday = null; if (mapNote) { const d = parseData(await this.app.vault.cachedRead(mapNote)); mapToday = d.meta && d.meta.today; }
@@ -628,7 +630,7 @@ class Companion {
     let body = `---\ntype: session\nsession: ${num}\nfc-calendar: Althas\nfc-date: ${answers.date}\nfc-category: sessions\nfc-display-name: Session ${num}\ndate: ${today()}\nlocation: ${places[0] ? `"[[${places[0]}]]"` : ''}\nnpcs:${fmq(npcs)}\nquests:${fmq(quests)}\nsummary: ${JSON.stringify(answers.summary || '')}\nscribe: ${me}\ntags:\n  - session\n---\n# ${sbase}\n\n`;
     if (prev) { body += `> [!quote]- Previously on… [[${prev.basename}]]\n` + (this.fm(prev).summary ? `> **${this.fm(prev).summary}**\n>\n` : '') + `> ![[${prev.basename}#Hooks & open threads]]\n\n`; }
     body += `## Recap\n${answers.summary ? '- ' + answers.summary : '- '}\n\n## What happened\n${bl([...(L.happened || []), ...(L.places || [])])}\n\n## NPCs met\n${bl(L.people)}\n\n## Loot / gold\n${bl(L.loot)}\n\n## Hooks & open threads\n${bl(L.leads)}\n\n## Questions raised\n${bl(L.questions)}\n\n## Political shifts\n- \n`;
-    const sfile = await this.app.vault.create(spath, body);
+    const sfile = await this.app.vault.create(spath, body); await this.plugin.table.clearLog();
     await this.app.fileManager.processFrontMatter(live, (fm) => { fm.session = slink; });
     // --- in-game today on the map, next session date
     if (mapNote && answers.date) {

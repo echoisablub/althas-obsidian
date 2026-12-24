@@ -22,3 +22,16 @@ A GitHub Action creates the release automatically.
 | `althas-market` | private: rumors as goods, with buyers and risk |
 
 Also: "Previously on ..." intro (command or `intro` in `althas-actions`), sealed letters (`type: letter`), fog on the map, posters for NPCs.
+
+| Block | What it shows |
+|---|---|
+| `althas-clocks` | countdowns to dated events, and clocks filled by hand |
+| `althas-board` | investigation wall for a quest (`quest: Name`) |
+| `althas-bets` | sealed guesses with a score |
+| `althas-bonds` | how the characters feel about each other (`private: yes` for your own) |
+| `althas-journal` | travel journal to flip through and print |
+| `althas-tarot` | a card for every person, nation and place |
+| `althas-dm` | DM cockpit |
+
+## Tabletop Simulator
+The DM hosts the table and presses *Connect* in the DM cockpit (command *Open my DM cockpit*). Then notes get a "send to table" button, letters arrive with a seal, the banners follow the tension, and lines from the Scribe board land in *Table Log*. Everything stays on that computer: the plugin talks to the game's own editor ports 39999 and 39998 on localhost.
