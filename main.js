@@ -375,7 +375,7 @@ class MapView extends MarkdownRenderChild {
     return new Promise((res, rej) => {
       this.imgSrc = this.app.vault.getResourcePath(this.imageFile);
       const im = new Image();
-      im.onload = () => { this.iw = im.naturalWidth; this.ih = im.naturalHeight; res(); };
+      im.onload = () => { this.iw = im.naturalWidth; this.ih = im.naturalHeight; if (this._fitHeight) this._fitHeight(); res(); };
       im.onerror = () => rej(new Error('could not load map image'));
       im.src = this.imgSrc;
     });
@@ -402,7 +402,19 @@ class MapView extends MarkdownRenderChild {
     root.classList.add('am-root');
     root.tabIndex = 0;
     ['mousedown', 'click', 'dblclick', 'pointerdown', 'touchstart', 'contextmenu'].forEach((ev) => root.addEventListener(ev, (e) => e.stopPropagation()));
-    root.style.setProperty('--am-height', (this.cfg.height || '640px'));
+    const auto = !this.cfg.height || this.cfg.height === 'auto';
+    root.style.setProperty('--am-height', auto ? '640px' : this.cfg.height);
+    if (auto && window.ResizeObserver) {
+      // map height follows the page: as tall as the image needs at this width, but never taller than ~80 % of the window
+      const fit = () => {
+        const w = root.clientWidth; if (!w || root.classList.contains('am-full')) return;
+        const ratio = this.iw && this.ih ? this.ih / this.iw : 0.78;
+        const hgt = Math.round(Math.max(320, Math.min(w * ratio + 10, window.innerHeight * 0.8)));
+        root.style.setProperty('--am-height', hgt + 'px');
+      };
+      this._ro = new ResizeObserver(() => fit()); this._ro.observe(root); this._fitHeight = fit;
+      this.register && this.register(() => this._ro.disconnect());
+    }
     this.root = root;
 
     const tb = h('div', 'am-toolbar', root);
@@ -1672,6 +1684,7 @@ class Companion {
     const body = h('div', 'alt-body', main);
     const top = h('div', 'alt-top', body);
     h('span', 'alt-kind', top, info.label);
+    h('div', 'alt-title', body, f.basename);
     const pb = h('a', 'alt-props-btn', box, '@sliders-horizontal'); pb.title = 'Show / hide properties';
     pb.onclick = (e) => { e.preventDefault(); this.toggleProps(); };
     const sub = h('div', 'alt-sub', body);

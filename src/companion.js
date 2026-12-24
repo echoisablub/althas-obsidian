@@ -185,6 +185,7 @@ class Companion {
     const body = h('div', 'alt-body', main);
     const top = h('div', 'alt-top', body);
     h('span', 'alt-kind', top, info.label);
+    h('div', 'alt-title', body, f.basename);
     const pb = h('a', 'alt-props-btn', box, '@sliders-horizontal'); pb.title = 'Show / hide properties';
     pb.onclick = (e) => { e.preventDefault(); this.toggleProps(); };
     const sub = h('div', 'alt-sub', body);
