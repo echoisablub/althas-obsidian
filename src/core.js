@@ -1429,7 +1429,7 @@ class AlthasMapPlugin extends Plugin {
       box.textContent = `Map data – ${d.items.size} markings on ${d.layers.size || 3} layers by ${authors.size} people. Managed by the Althas Map plugin; edit on the map.`;
     });
     this.addSettingTab(new AlthasMapSettingTab(this.app, this));
-    this.companion = new Companion(this); this.features = new Features(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install();
+    this.companion = new Companion(this); this.features = new Features(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install(); this.lists = new Lists(this); this.lists.install();
     this.addCommand({ id: 'check-update', name: 'Check for plugin updates', callback: () => this.checkUpdate(true) });
     this.app.workspace.onLayoutReady(() => { setTimeout(() => this.checkUpdate(false), 15000); });
     this.registerInterval(window.setInterval(() => this.checkUpdate(false), 6 * 3600 * 1000));

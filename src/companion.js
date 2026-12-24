@@ -214,7 +214,9 @@ class Companion {
     const cm = v.editor && v.editor.cm; if (!cm || !cm.state || v._altCursor === f.path) return; v._altCursor = f.path;
     if (!this.hasTitleHeading(f)) return; const doc = cm.state.doc, h = this.app.metadataCache.getFileCache(f).headings[0], sel = cm.state.selection.main;
     let n = h.position.start.line + 1; if (n > doc.lines || !sel.empty || doc.lineAt(sel.head).number > n) return;
-    n++; while (n < doc.lines && !doc.line(n).text.trim()) n++; if (n <= doc.lines) cm.dispatch({ selection: { anchor: doc.line(n).from } });
+    // only onto an empty line: a cursor inside a code block or heading would show its raw text
+    for (let k = n + 1; k <= Math.min(doc.lines, n + 3); k++) if (!doc.line(k).text.trim()) { cm.dispatch({ selection: { anchor: doc.line(k).from } }); return; }
+    if (!cm.hasFocus) return; cm.contentDOM.blur();
   }
   hasTitleHeading(f) { const hs = (this.app.metadataCache.getFileCache(f) || {}).headings || []; return hs.length > 0 && hs[0].level === 1 && hs.filter((x) => x.level === 1).length === 1; }
   titleOf(f) {
@@ -441,7 +443,7 @@ class Companion {
           if (!v) { tile('calendar-clock', '—', 'next session: set date', () => new DateModal(this, 'next').open(), 'mute'); continue; }
           const d = new Date(String(v).slice(0, 10) + 'T00:00'), now = new Date(); now.setHours(0, 0, 0, 0);
           const days = Math.round((d - now) / 864e5);
-          tile('calendar-clock', days === 0 ? 'Today!' : days === 1 ? 'Tomorrow' : days < 0 ? `${-days} d ago` : `in ${days} d`, 'next session · ' + d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }), () => new DateModal(this, 'next').open(), days >= 0 && days <= 1 ? 'good' : undefined);
+          tile('calendar-clock', days === 0 ? 'Today!' : days === 1 ? 'Tomorrow' : days < 0 ? `${-days} d ago` : `in ${days} d`, 'next · ' + d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }), () => new DateModal(this, 'next').open(), days >= 0 && days <= 1 ? 'good' : undefined);
         } else if (w === 'today') {
           const d = fmtDay(this.todayIngame());
           tile('sun-moon', d ? d.replace(/ \d+ AA$/, '') : '—', d ? 'in-game · year ' + d.match(/(\d+) AA$/)[1] + ' AA' : 'in-game date: set', () => new DateModal(this, 'ingame').open());
@@ -456,7 +458,7 @@ class Companion {
         else if (w === 'favours') {
           const fs = of('favour', priv).filter((f) => this.fm(f).redeemed !== true);
           const mine = fs.filter((f) => /they owe/i.test(this.fm(f).direction || '')).length;
-          tile('handshake', `${mine} / ${fs.length - mine}`, 'favours: owed to me / I owe', 'Favours.base', mine > fs.length - mine ? 'good' : undefined);
+          tile('handshake', `${mine} / ${fs.length - mine}`, 'owed to me / I owe', 'Favours.base', mine > fs.length - mine ? 'good' : undefined);
         } else if (w === 'rumors') tile('message-circle-question', of('rumor', priv).filter((f) => this.fm(f).truth === 'unknown').length, 'rumors to sell', 'Rumors.base');
         else if (w === 'countdowns') { const n = of('countdown', priv).filter((f) => this.fm(f).done !== true).length; tile('hourglass', n, 'countdowns running', 'Countdowns.base', n ? 'warn' : undefined); }
         else if (w === 'contacts') tile('contact', of('contact', priv).length, 'contacts', 'Contacts.base');

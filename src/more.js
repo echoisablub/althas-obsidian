@@ -61,7 +61,7 @@ class More {
     const add = (f) => { if (!f || seen.has(f.path) || f.path === quest.path || !f.path.startsWith(shared + '/') || !kinds.has((this.c.fm(f) || {}).type)) return; seen.add(f.path); out.push({ id: 'n:' + f.basename, kind: 'photo', f, type: this.c.fm(f).type }); };
     const get = (p) => this.app.vault.getAbstractFileByPath(p); Object.keys(RL[quest.path] || {}).forEach((p) => add(get(p))); for (const p in RL) if (RL[p][quest.path] && ['npc', 'location', 'event', 'item'].includes((this.c.fm(get(p)) || {}).type)) add(get(p));
     out.sort((a, b) => (a.type === 'nation') - (b.type === 'nation')); const names = new Set(out.filter((o) => o.type !== 'nation').map((o) => o.f.basename).concat(quest.basename)), texts = new Set();
-    const clue = (raw, kind) => { const t = plain(raw.replace(/\s*\(\[\[Session[^\]]*\]\]\)\s*$/, '')); const k = t.toLowerCase(); if (!t || texts.has(k)) return; texts.add(k); out.push({ id: 'c:' + hash(k), kind, text: t, to: linksIn(raw).map((x) => x.split('/').pop()) }); };
+    const clue = (raw, kind) => { const t = plain(raw.replace(/\s*\(\[\[Session[^\]]*\]\]\)\s*$/, '')); const k = t.toLowerCase(); if (!t || texts.has(k)) return; texts.add(k); out.push({ id: 'c:' + hash(k), kind, text: t, to: [...new Set([...linksIn(raw).map((x) => x.split('/').pop()), ...out.filter((o) => o.f && o.type !== 'nation' && t.includes(o.f.basename)).map((o) => o.f.basename)])] }); };
     const raws = (text) => String(text).replace(/^---\n[\s\S]*?\n---\n?/, '').split('\n').map((l) => l.match(/^\s*[-*]\s+(\[.\]\s+)?(.*\S)\s*$/)).filter(Boolean);
     raws(await this.app.vault.cachedRead(quest)).forEach((m) => clue(m[2], 'clue'));
     for (const s of this.c.sessions()) if (s.f.path.startsWith(shared + '/')) raws(await this.app.vault.cachedRead(s.f)).forEach((m) => { const L = linksIn(m[2]).map((x) => x.split('/').pop()); if (L.some((x) => names.has(x)) && plain(m[2]) !== L[0]) clue(m[2], 'clue'); });
@@ -79,10 +79,10 @@ class More {
       const sb = h('button', '', bar, '@spline Red string'); sb.onclick = () => { mode = mode ? null : 'string'; first = null; say(); }; bar.appendChild(hint);
       const hid = [...M.values()].filter((o) => o.hidden).length; if (hid) { const u = h('button', 'alm-quiet', bar, `@rotate-ccw ${hid} taken down`); u.title = 'Put them back on the wall'; u.onclick = async () => { await st.mutate((D) => { for (const o of D.values()) delete o.hidden; }); redraw(); }; }
       const pos = {}, nodes = {}, ph = all.filter((o) => o.kind === 'photo'), tx = all.filter((o) => o.kind !== 'photo');
-      ph.forEach((o, i) => { const per = 7, r = Math.floor(i / per), n = Math.min(per, ph.length - r * per); pos[o.id] = { x: 50 + ((i % per) - (n - 1) / 2) * (n > 5 ? 13.4 : 17), y: 5 + r * 30 + ((i % 2) * 3) }; }); const y0 = ph.length > 7 ? 66 : 46;
+      ph.forEach((o, i) => { const per = 7, r = Math.floor(i / per), n = Math.min(per, ph.length - r * per); pos[o.id] = { x: 50 + ((i % per) - (n - 1) / 2) * (n > 5 ? 13.4 : 17), y: 5 + r * 30 + ((i % 2) * 3) }; }); const y0 = ph.length > 7 ? 70 : 52;
       tx.forEach((o, i) => { const per = 5, r = Math.floor(i / per), n = Math.min(per, tx.length - r * per); pos[o.id] = { x: 50 + ((i % per) - (n - 1) / 2) * 18.5 + (r % 2 ? 3 : 0), y: y0 + r * 21 + (i % 2) * 3 }; });
       for (const o of all) { const p = M.get('p:' + o.id); if (p && p.x !== undefined) pos[o.id] = { x: p.x, y: p.y }; }
-      const low = Math.max(0, ...all.map((o) => pos[o.id].y)); wall.style.setProperty('--rows', String(Math.max(1, (low + 24) / 88))); 
+      const low = Math.max(0, ...all.map((o) => pos[o.id].y)); wall.style.setProperty('--rows', String(Math.max(1, (low + 26) / 88))); 
       const strings = []; const byName = {}; ph.forEach((o) => { byName[o.f.basename] = o.id; }); all.forEach((o) => (o.to || []).forEach((n) => { if (byName[n]) strings.push({ a: o.id, b: byName[n], auto: true }); })); for (const o of M.values()) if (o.t === 'string') strings.push(o);
       const cut = new Set([...M.values()].filter((o) => o.t === 'cut').map((o) => o.id)), lines = strings.filter((s) => pos[s.a] && pos[s.b] && !cut.has('x:' + s.a + '|' + s.b));
       const path = (s) => { const a = pos[s.a], b = pos[s.b]; return `M${a.x} ${a.y}Q${(a.x + b.x) / 2} ${(a.y + b.y) / 2 + 3} ${b.x} ${b.y}`; };

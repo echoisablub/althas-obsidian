@@ -1429,7 +1429,7 @@ class AlthasMapPlugin extends Plugin {
       box.textContent = `Map data – ${d.items.size} markings on ${d.layers.size || 3} layers by ${authors.size} people. Managed by the Althas Map plugin; edit on the map.`;
     });
     this.addSettingTab(new AlthasMapSettingTab(this.app, this));
-    this.companion = new Companion(this); this.features = new Features(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install();
+    this.companion = new Companion(this); this.features = new Features(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install(); this.lists = new Lists(this); this.lists.install();
     this.addCommand({ id: 'check-update', name: 'Check for plugin updates', callback: () => this.checkUpdate(true) });
     this.app.workspace.onLayoutReady(() => { setTimeout(() => this.checkUpdate(false), 15000); });
     this.registerInterval(window.setInterval(() => this.checkUpdate(false), 6 * 3600 * 1000));
@@ -1757,7 +1757,9 @@ class Companion {
     const cm = v.editor && v.editor.cm; if (!cm || !cm.state || v._altCursor === f.path) return; v._altCursor = f.path;
     if (!this.hasTitleHeading(f)) return; const doc = cm.state.doc, h = this.app.metadataCache.getFileCache(f).headings[0], sel = cm.state.selection.main;
     let n = h.position.start.line + 1; if (n > doc.lines || !sel.empty || doc.lineAt(sel.head).number > n) return;
-    n++; while (n < doc.lines && !doc.line(n).text.trim()) n++; if (n <= doc.lines) cm.dispatch({ selection: { anchor: doc.line(n).from } });
+    // only onto an empty line: a cursor inside a code block or heading would show its raw text
+    for (let k = n + 1; k <= Math.min(doc.lines, n + 3); k++) if (!doc.line(k).text.trim()) { cm.dispatch({ selection: { anchor: doc.line(k).from } }); return; }
+    if (!cm.hasFocus) return; cm.contentDOM.blur();
   }
   hasTitleHeading(f) { const hs = (this.app.metadataCache.getFileCache(f) || {}).headings || []; return hs.length > 0 && hs[0].level === 1 && hs.filter((x) => x.level === 1).length === 1; }
   titleOf(f) {
@@ -1984,7 +1986,7 @@ class Companion {
           if (!v) { tile('calendar-clock', '—', 'next session: set date', () => new DateModal(this, 'next').open(), 'mute'); continue; }
           const d = new Date(String(v).slice(0, 10) + 'T00:00'), now = new Date(); now.setHours(0, 0, 0, 0);
           const days = Math.round((d - now) / 864e5);
-          tile('calendar-clock', days === 0 ? 'Today!' : days === 1 ? 'Tomorrow' : days < 0 ? `${-days} d ago` : `in ${days} d`, 'next session · ' + d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }), () => new DateModal(this, 'next').open(), days >= 0 && days <= 1 ? 'good' : undefined);
+          tile('calendar-clock', days === 0 ? 'Today!' : days === 1 ? 'Tomorrow' : days < 0 ? `${-days} d ago` : `in ${days} d`, 'next · ' + d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }), () => new DateModal(this, 'next').open(), days >= 0 && days <= 1 ? 'good' : undefined);
         } else if (w === 'today') {
           const d = fmtDay(this.todayIngame());
           tile('sun-moon', d ? d.replace(/ \d+ AA$/, '') : '—', d ? 'in-game · year ' + d.match(/(\d+) AA$/)[1] + ' AA' : 'in-game date: set', () => new DateModal(this, 'ingame').open());
@@ -1999,7 +2001,7 @@ class Companion {
         else if (w === 'favours') {
           const fs = of('favour', priv).filter((f) => this.fm(f).redeemed !== true);
           const mine = fs.filter((f) => /they owe/i.test(this.fm(f).direction || '')).length;
-          tile('handshake', `${mine} / ${fs.length - mine}`, 'favours: owed to me / I owe', 'Favours.base', mine > fs.length - mine ? 'good' : undefined);
+          tile('handshake', `${mine} / ${fs.length - mine}`, 'owed to me / I owe', 'Favours.base', mine > fs.length - mine ? 'good' : undefined);
         } else if (w === 'rumors') tile('message-circle-question', of('rumor', priv).filter((f) => this.fm(f).truth === 'unknown').length, 'rumors to sell', 'Rumors.base');
         else if (w === 'countdowns') { const n = of('countdown', priv).filter((f) => this.fm(f).done !== true).length; tile('hourglass', n, 'countdowns running', 'Countdowns.base', n ? 'warn' : undefined); }
         else if (w === 'contacts') tile('contact', of('contact', priv).length, 'contacts', 'Contacts.base');
@@ -2739,7 +2741,7 @@ class Features {
       for (const n in groups) { const G = groups[n], q = pos[n]; if (!q) continue; G.slice(0, 9).forEach((f, i) => { const ring = Math.floor(i / 5), k = Math.min(5, G.length - ring * 5), a = q.a + (n === 'Polaris' ? ((i % 5) % 2 ? 1 : -1) * (0.95 + Math.floor((i % 5) / 2) * 0.55) : ((i % 5) - (k - 1) / 2) * 0.78), d = 168 + ring * 82; pos[f.basename] = { x: Math.max(70, Math.min(VW - 70, q.x + Math.cos(a) * d)), y: Math.max(40, Math.min(VH - 58, q.y + Math.sin(a) * d)), r: 28 }; }); }
       const loose = [...(groups[''] || []).map((f) => f.basename), ...free.map((x) => x[0])]; loose.slice(0, 8).forEach((n, i) => { pos[n] = { x: cx + (i - (Math.min(8, loose.length) - 1) / 2) * 130, y: cy + 152, r: 26 }; });
       // crop to what is really there
-      { const V = Object.values(pos); if (V.length) { const x0 = Math.min(...V.map((p) => p.x - p.r - 62)), x1 = Math.max(...V.map((p) => p.x + p.r + 62)), y0 = Math.min(...V.map((p) => p.y - p.r)) - 24, y1 = Math.max(...V.map((p) => p.y + p.r + (p.r > 50 ? 52 : 46))) + 8; svg.setAttribute('viewBox', `${x0} ${y0} ${x1 - x0} ${y1 - y0}`); } }
+      { const V = Object.values(pos); if (V.length) { const x0 = Math.min(...V.map((p) => p.x - p.r - 62)), x1 = Math.max(...Object.entries(pos).map(([n, p]) => p.x + Math.max(p.r + 30, n.length * 4.6 + 14))), y0 = Math.min(...V.map((p) => p.y - p.r)) - 24, y1 = Math.max(...V.map((p) => p.y + p.r + (p.r > 50 ? 52 : 46))) + 8; svg.setAttribute('viewBox', `${x0} ${y0} ${x1 - x0} ${y1 - y0}`); } }
       const edge = (a, b, color, dash, label, kind) => { const p = pos[a], q = pos[b]; if (!p || !q) return; const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2, big = p.r > 50 && q.r > 50; let vx = mx - cx, vy = my - cy; const vl = Math.hypot(vx, vy) || 1; const k = big ? 46 : 0; const path = el_('path', { d: `M${p.x},${p.y}Q${mx + (vx / vl) * k * 2},${my + (vy / vl) * k * 2} ${q.x},${q.y}`, class: 'alf-edge' + (big ? ' is-big' : ''), style: `stroke:${color}`, 'stroke-dasharray': dash || 'none' }, gE); const t = label ? el_('text', { class: 'alf-el', x: mx + (vx / vl) * k, y: my + (vy / vl) * k - 5 }, gE) : null; if (t) t.textContent = label; edges.push({ a, b, path, t, label, kind, color }); };
       const pairs = new Map(); RELS.forEach(([k, l, c, d], lvl) => ns.forEach((f) => this.linkNames((this.c.fm(f) || {})[k]).forEach((o) => { const key = [f.basename, o].sort().join('|'); if (!pairs.has(key) || pairs.get(key).lvl < lvl) pairs.set(key, { a: f.basename, b: o, k, l, c, d, lvl }); })));
       for (const e of pairs.values()) if (!off.has(e.k)) edge(e.a, e.b, e.c, e.d, '', e.l);
@@ -2867,7 +2869,7 @@ class More {
     const add = (f) => { if (!f || seen.has(f.path) || f.path === quest.path || !f.path.startsWith(shared + '/') || !kinds.has((this.c.fm(f) || {}).type)) return; seen.add(f.path); out.push({ id: 'n:' + f.basename, kind: 'photo', f, type: this.c.fm(f).type }); };
     const get = (p) => this.app.vault.getAbstractFileByPath(p); Object.keys(RL[quest.path] || {}).forEach((p) => add(get(p))); for (const p in RL) if (RL[p][quest.path] && ['npc', 'location', 'event', 'item'].includes((this.c.fm(get(p)) || {}).type)) add(get(p));
     out.sort((a, b) => (a.type === 'nation') - (b.type === 'nation')); const names = new Set(out.filter((o) => o.type !== 'nation').map((o) => o.f.basename).concat(quest.basename)), texts = new Set();
-    const clue = (raw, kind) => { const t = plain(raw.replace(/\s*\(\[\[Session[^\]]*\]\]\)\s*$/, '')); const k = t.toLowerCase(); if (!t || texts.has(k)) return; texts.add(k); out.push({ id: 'c:' + hash(k), kind, text: t, to: linksIn(raw).map((x) => x.split('/').pop()) }); };
+    const clue = (raw, kind) => { const t = plain(raw.replace(/\s*\(\[\[Session[^\]]*\]\]\)\s*$/, '')); const k = t.toLowerCase(); if (!t || texts.has(k)) return; texts.add(k); out.push({ id: 'c:' + hash(k), kind, text: t, to: [...new Set([...linksIn(raw).map((x) => x.split('/').pop()), ...out.filter((o) => o.f && o.type !== 'nation' && t.includes(o.f.basename)).map((o) => o.f.basename)])] }); };
     const raws = (text) => String(text).replace(/^---\n[\s\S]*?\n---\n?/, '').split('\n').map((l) => l.match(/^\s*[-*]\s+(\[.\]\s+)?(.*\S)\s*$/)).filter(Boolean);
     raws(await this.app.vault.cachedRead(quest)).forEach((m) => clue(m[2], 'clue'));
     for (const s of this.c.sessions()) if (s.f.path.startsWith(shared + '/')) raws(await this.app.vault.cachedRead(s.f)).forEach((m) => { const L = linksIn(m[2]).map((x) => x.split('/').pop()); if (L.some((x) => names.has(x)) && plain(m[2]) !== L[0]) clue(m[2], 'clue'); });
@@ -2885,10 +2887,10 @@ class More {
       const sb = h('button', '', bar, '@spline Red string'); sb.onclick = () => { mode = mode ? null : 'string'; first = null; say(); }; bar.appendChild(hint);
       const hid = [...M.values()].filter((o) => o.hidden).length; if (hid) { const u = h('button', 'alm-quiet', bar, `@rotate-ccw ${hid} taken down`); u.title = 'Put them back on the wall'; u.onclick = async () => { await st.mutate((D) => { for (const o of D.values()) delete o.hidden; }); redraw(); }; }
       const pos = {}, nodes = {}, ph = all.filter((o) => o.kind === 'photo'), tx = all.filter((o) => o.kind !== 'photo');
-      ph.forEach((o, i) => { const per = 7, r = Math.floor(i / per), n = Math.min(per, ph.length - r * per); pos[o.id] = { x: 50 + ((i % per) - (n - 1) / 2) * (n > 5 ? 13.4 : 17), y: 5 + r * 30 + ((i % 2) * 3) }; }); const y0 = ph.length > 7 ? 66 : 46;
+      ph.forEach((o, i) => { const per = 7, r = Math.floor(i / per), n = Math.min(per, ph.length - r * per); pos[o.id] = { x: 50 + ((i % per) - (n - 1) / 2) * (n > 5 ? 13.4 : 17), y: 5 + r * 30 + ((i % 2) * 3) }; }); const y0 = ph.length > 7 ? 70 : 52;
       tx.forEach((o, i) => { const per = 5, r = Math.floor(i / per), n = Math.min(per, tx.length - r * per); pos[o.id] = { x: 50 + ((i % per) - (n - 1) / 2) * 18.5 + (r % 2 ? 3 : 0), y: y0 + r * 21 + (i % 2) * 3 }; });
       for (const o of all) { const p = M.get('p:' + o.id); if (p && p.x !== undefined) pos[o.id] = { x: p.x, y: p.y }; }
-      const low = Math.max(0, ...all.map((o) => pos[o.id].y)); wall.style.setProperty('--rows', String(Math.max(1, (low + 24) / 88))); 
+      const low = Math.max(0, ...all.map((o) => pos[o.id].y)); wall.style.setProperty('--rows', String(Math.max(1, (low + 26) / 88))); 
       const strings = []; const byName = {}; ph.forEach((o) => { byName[o.f.basename] = o.id; }); all.forEach((o) => (o.to || []).forEach((n) => { if (byName[n]) strings.push({ a: o.id, b: byName[n], auto: true }); })); for (const o of M.values()) if (o.t === 'string') strings.push(o);
       const cut = new Set([...M.values()].filter((o) => o.t === 'cut').map((o) => o.id)), lines = strings.filter((s) => pos[s.a] && pos[s.b] && !cut.has('x:' + s.a + '|' + s.b));
       const path = (s) => { const a = pos[s.a], b = pos[s.b]; return `M${a.x} ${a.y}Q${(a.x + b.x) / 2} ${(a.y + b.y) / 2 + 3} ${b.x} ${b.y}`; };
@@ -3184,5 +3186,58 @@ class Table {
 // readable text of a note: no properties, no title, no markup
 const plain2 = (t) => String(t).replace(/^---\n[\s\S]*?\n---\n?/, '').replace(/^\s*(!\[\[[^\]]*\]\]\s*)?# .*\n/, '').replace(/```[\s\S]*?```/g, '').replace(/!\[\[[^\]]*\]\]/g, '').replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/^#+\s+/gm, '').replace(/[*_`]/g, '').replace(/\n{3,}/g, '\n\n').trim();
 
+// ===================== Althas lists: calm lists instead of raw tables =====================
+class Lists {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.f = plugin.features; }
+  row(p, o) {
+    const r = h('div', 'all-row' + (o.f || o.go ? ' is-link' : ''), p); if (o.face) this.f.face(r, o.face, 'is-xs'); else setIco(h('span', 'all-ico', r), o.icon || 'dot'); const t = h('div', 'all-t', r); h('div', 'all-n', t, o.name); if (o.sub) h('div', 'all-s', t, o.sub);
+    for (const [x, tone] of o.tags || []) if (x) this.c.badge(r, x, tone); if (o.f || o.go) r.onclick = (e) => (o.go ? o.go(e) : this.f.go(o.f, e)); return r;
+  }
+  data(kind) {
+    const C = this.c, F = this.f, fm = (f) => C.fm(f) || {}, S = (t) => F.sharedOf(t), P = (t) => F.privateOf(t), byName = (a, b) => a.basename.localeCompare(b.basename), join = (...a) => a.map((x) => plain(x)).filter(Boolean).join(' · '), sess = C.sessions();
+    const sRow = (s) => ({ f: s.f, icon: 'dices', name: s.f.basename, sub: join(s.fm.summary), tags: [[fmtDay(s.fm['fc-date']) || String(s.fm.date || ''), 'mute']] });
+    switch (kind) {
+      case 'last-session': return { rows: sess.slice(-1).map(sRow), empty: 'The first session is still to come.' };
+      case 'sessions': return { rows: sess.slice().reverse().map(sRow), empty: 'No sessions yet.' };
+      case 'leads': return { rows: S('quest').filter((f) => /^open/i.test(String(fm(f).status || 'open').trim())).sort(byName).map((f) => ({ f, icon: 'compass', name: f.basename, sub: join(plain(fm(f).giver) && 'from ' + plain(fm(f).giver), plain(fm(f).reward) && 'reward: ' + plain(fm(f).reward)) })), empty: 'No open leads.', add: 'quest' };
+      case 'loot': return { rows: S('item').sort(byName).map((f) => ({ f, icon: 'gem', name: f.basename, sub: join(fm(f).value), tags: [[plain(fm(f).holder) || 'nobody carries it', plain(fm(f).holder) ? 'good' : 'warn']] })), empty: 'Your pockets are empty.', add: 'item' };
+      case 'letters': return { rows: S('letter').sort(byName).map((f) => ({ f, icon: fm(f).sealed === true ? 'mail' : 'mail-open', name: f.basename, sub: join(plain(fm(f).from) && 'from ' + plain(fm(f).from)), tags: [[fm(f).sealed === true ? 'sealed' : '', 'warn']] })), empty: 'No letters.', add: 'letter' };
+      case 'owed-to-me': case 'i-owe': { const mine = kind === 'owed-to-me'; return { rows: P('favour').filter((f) => fm(f).redeemed !== true && /they owe/i.test(fm(f).direction || '') === mine).map((f) => ({ f, icon: mine ? 'handshake' : 'hand-coins', name: plain(fm(f).who) || f.basename, sub: join(plain(fm(f).who) ? f.basename : ''), tags: [[fm(f).size, fm(f).size === 'life debt' ? 'bad' : 'info']] })), empty: mine ? 'Nobody owes you anything.' : 'You owe nobody. Suspicious.', add: 'favour' }; }
+      case 'rumors': return { rows: P('rumor').filter((f) => !asList(fm(f).sold_to).length).map((f) => ({ f, icon: 'message-circle-question', name: f.basename, sub: join(plain(fm(f).source) && 'from ' + plain(fm(f).source)), tags: [[fm(f).value ? (/^\d+$/.test(String(fm(f).value)) ? fm(f).value + ' handfuls' : fm(f).value) : '', 'warn']] })), empty: 'Nothing to sell right now.', add: 'rumor' };
+      case 'countdowns': return { rows: P('countdown').filter((f) => fm(f).done !== true).map((f) => ({ f, icon: 'hourglass', name: f.basename, sub: join(fm(f).nation), tags: [[`${num(fm(f).progress)} / ${num(fm(f).size) || 6}`, 'warn']] })), empty: 'No countdowns running.', add: 'countdown' };
+      case 'contacts': return { rows: P('contact').sort(byName).map((f) => { const n = C.resolve(fm(f).npc, f.path); return { f, face: n || f, name: n ? n.basename : f.basename, sub: join(fm(f).relationship, fm(f).location), tags: [[plain(fm(f).debt), 'info']] }; }), empty: 'No contacts yet.', add: 'contact' };
+      case 'private': return { rows: ['party-note', 'secret', 'npc-private', 'pc-private'].flatMap(P).filter((f) => !/^_/.test(f.basename)).sort((a, b) => b.stat.mtime - a.stat.mtime).map((f) => ({ f, icon: (TYPE_INFO[fm(f).type] || {}).icon, name: f.basename, sub: join(fm(f).about) })), empty: 'No private notes yet.' };
+      case 'party': case 'people': return { faces: S(kind === 'party' ? 'pc' : 'npc').sort(byName).map((f) => ({ f, sub: kind === 'party' ? join(fm(f).class, fm(f).player) : join(fm(f).role), tag: /missing|dead|captured/i.test(fm(f).status || '') ? fm(f).status : '' })), empty: 'Nobody yet.', add: kind === 'people' ? 'npc' : null };
+    }
+    return null;
+  }
+  listBlock(source, el, ctx) {
+    const cfg = this.f.conf(source), kind = String(cfg.show || source.trim()).toLowerCase().trim(), max = num(cfg.max) || 8, box = h('div', 'all-list', el); let sig = '', all = false;
+    if (kind === 'questions') { this.f.live(el, ctx, () => { this.f.openQuestions().then((Q) => { const s = JSON.stringify(Q); if (s === sig) return; sig = s; box.innerHTML = ''; Q.slice(0, max).forEach((q) => this.row(box, { icon: 'circle-help', name: q, go: (e) => this.f.go('Open Questions', e) })); if (!Q.length) h('div', 'all-empty', box, 'No open questions.'); }).catch(console.error); }); return; }
+    const draw = () => {
+      const D = this.data(kind); if (!D) { box.textContent = `Unknown list "${kind}".`; return; } const s = JSON.stringify([(D.rows || []).map((r) => [r.f && r.f.path, r.name, r.sub, r.tags]), (D.faces || []).map((x) => [x.f.path, x.sub, x.tag, this.f.portraitOf(x.f)]), all]); if (s === sig) return; sig = s; box.innerHTML = '';
+      if (D.faces) { const g = h('div', 'all-faces', box); D.faces.forEach((x) => { const w = h('div', 'all-face', g); this.f.face(w, x.f); h('div', 'all-n', w, x.f.basename); if (x.sub) h('div', 'all-s', w, x.sub); if (x.tag) this.c.badge(w, x.tag); w.onclick = (e) => this.f.go(x.f, e); }); }
+      else { D.rows.slice(0, all ? 999 : max).forEach((r) => this.row(box, r)); if (D.rows.length > max) { const m = h('button', 'alm-quiet', box, all ? 'Show less' : `Show all ${D.rows.length}`); m.onclick = () => { all = !all; draw(); }; } }
+      if (!(D.rows || D.faces).length) h('div', 'all-empty', box, D.empty); if (D.add) { const a = h('button', 'all-add', box, '@plus'); a.title = KINDS_NEW[D.add].label.replace(' (private)', ''); a.onclick = () => this.c.quickNew(D.add); }
+    };
+    this.f.live(el, ctx, draw);
+  }
+  // how the nations see me: five crests with a scale from -3 to +3
+  standingBlock(source, el, ctx) {
+    const box = h('div', 'all-stand', el); let sig = ''; const W = { '-3': 'nemesis', '-2': 'enemy', '-1': 'unfriendly', 0: 'neutral', 1: 'friendly', 2: 'ally', 3: 'close ally' };
+    this.f.live(el, ctx, () => {
+      const f = this.f.privateOf('reputation')[0]; if (!f) { box.textContent = 'No reputation note found.'; return; } const fm = this.c.fm(f), s = JSON.stringify(fm); if (s === sig) return; sig = s; box.innerHTML = '';
+      for (const n of this.f.nations()) { const k = 'standing_' + n.basename.toLowerCase(), v = Math.max(-3, Math.min(3, Number(fm[k]) || 0)), st = nationStyle(n.basename), d = h('div', 'all-st', box); d.style.setProperty('--nat', st.color); setIco(h('div', 'all-crest', d), st.icon); h('b', '', d, n.basename); h('small', '', d, W[v]); const p = h('div', 'all-pips', d); for (let i = -3; i <= 3; i++) { const b = h('button', (i < 0 ? 'is-neg' : i > 0 ? 'is-pos' : 'is-zero') + ((v < 0 && i < 0 && i >= v) || (v > 0 && i > 0 && i <= v) || (i === 0 && v === 0) ? ' is-on' : ''), p); b.title = `${i > 0 ? '+' : ''}${i} ${W[i]}`; b.onclick = () => { this.app.fileManager.processFrontMatter(f, (x) => { x[k] = i; }).catch(console.error); }; } }
+    });
+  }
+  // cards of Obsidian's own tables that have no picture get initials instead of a black box
+  covers() {
+    document.querySelectorAll('.bases-cards-cover').forEach((c) => { const empty = !c.style.backgroundImage && !c.querySelector('img'); if (!empty) { if (c.classList.contains('all-cover')) { c.classList.remove('all-cover'); c.textContent = ''; } return; } const it = c.closest('.bases-cards-item'), n = it && (it.querySelector('.bases-cards-line, .bases-cards-property') || {}).textContent; if (!n || c.dataset.all === n) return; c.dataset.all = n; c.classList.add('all-cover'); c.style.setProperty('--h', hue(n.trim())); c.textContent = this.f.initials(n.trim()); });
+  }
+  install() {
+    const p = this.plugin; p.registerMarkdownCodeBlockProcessor('althas-list', (s, el, ctx) => this.listBlock(s, el, ctx)); p.registerMarkdownCodeBlockProcessor('althas-standing', (s, el, ctx) => this.standingBlock(s, el, ctx)); p.registerInterval(window.setInterval(() => this.covers(), 1500));
+  }
+}
+
 module.exports = AlthasMapPlugin;
-module.exports._test = { parseData, serialize, writeBlock, ensureDefaults, MapView, fmtDate, Companion, FinishModal, DateModal, KindModal, Features, More, Table, ttsTile, ttsObj, ttsBanner, ttsScribe, ttsLetter, ttsImage, TTS_BASE, LUA_LETTER, LUA_SCRIBE, CHAR_ICONS, PosterModal, SellModal };
+module.exports._test = { parseData, serialize, writeBlock, ensureDefaults, MapView, fmtDate, Companion, FinishModal, DateModal, KindModal, Features, More, Table, Lists, ttsTile, ttsObj, ttsBanner, ttsScribe, ttsLetter, ttsImage, TTS_BASE, LUA_LETTER, LUA_SCRIBE, CHAR_ICONS, PosterModal, SellModal };
