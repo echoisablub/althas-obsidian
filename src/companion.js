@@ -335,6 +335,34 @@ class Companion {
     });
   }
 
+
+  // ---------- hero header for dashboards: ```althas-hero ----------
+  async heroBlock(source, el, ctx) {
+    const cfg = {}; source.split('\n').forEach((l) => { const m = l.match(/^\s*([\w-]+)\s*:\s*(.+?)\s*$/); if (m) cfg[m[1].toLowerCase()] = m[2].replace(/^\[\[|\]\]$/g, ''); });
+    const box = h('div', 'alt-hero', el);
+    const img = cfg.image && this.app.metadataCache.getFirstLinkpathDest(cfg.image, ctx.sourcePath);
+    if (img) box.style.backgroundImage = `url("${this.app.vault.getResourcePath(img)}")`;
+    if (cfg.position) box.style.backgroundPosition = cfg.position;
+    const inner = h('div', 'alt-hero-inner', box);
+    if (cfg.kicker) h('div', 'alt-hero-kicker', inner, cfg.kicker);
+    h('div', 'alt-hero-title', inner, cfg.title || '');
+    if (cfg.subtitle) h('div', 'alt-hero-sub', inner, cfg.subtitle);
+    if (cfg.quote) {
+      const qf = this.app.metadataCache.getFirstLinkpathDest(cfg.quote, ctx.sourcePath);
+      if (qf) {
+        const text = await this.app.vault.cachedRead(qf);
+        const qs = text.replace(/^---\n[\s\S]*?\n---\n?/, '').split('\n').map((l) => l.trim()).filter((l) => /^[-*] /.test(l) && l.length > 4).map((l) => l.replace(/^[-*] /, '').replace(/\s*\(\[\[[^\]]+\]\]\)\s*$/, ''));
+        if (qs.length) {
+          const row = h('div', 'alt-hero-quote', inner);
+          const q = h('span', '', row);
+          const show = () => { q.textContent = qs[Math.floor(Math.random() * qs.length)].replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2'); };
+          show();
+          if (qs.length > 1) { const b = h('a', 'alt-hero-shuffle', row, '@shuffle'); b.title = 'Another quote'; b.onclick = (e) => { e.preventDefault(); show(); }; }
+        }
+      }
+    }
+  }
+
   // ---------- 2. dashboard tiles: ```althas-stats ----------
   statsBlock(source, el, ctx) {
     const cfg = {}; source.split('\n').forEach((l) => { const m = l.match(/^\s*([\w-]+)\s*:\s*(.+?)\s*$/); if (m) cfg[m[1].toLowerCase()] = m[2]; });
@@ -649,6 +677,7 @@ class Companion {
   install() {
     const p = this.plugin;
     p.registerMarkdownCodeBlockProcessor('althas-stats', (src, el, ctx) => this.statsBlock(src, el, ctx));
+    p.registerMarkdownCodeBlockProcessor('althas-hero', (src, el, ctx) => this.heroBlock(src, el, ctx));
     p.registerMarkdownCodeBlockProcessor('althas-nav', (src, el, ctx) => this.navBlock(src, el, ctx));
     p.registerMarkdownCodeBlockProcessor('althas-actions', (src, el) => this.actionsBlock(src, el));
     p.addCommand({ id: 'new-thing', name: 'Create something new (person, place, quest, rumor …)', callback: () => this.quickNew() });

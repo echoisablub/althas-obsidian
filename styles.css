@@ -271,7 +271,6 @@ body:not(.alt-show-props) .markdown-reading-view .metadata-container { display: 
 .markdown-preview-view.dashboard, .markdown-source-view.dashboard { --file-line-width: min(1500px, 100%); }
 /* everything below sizes itself by the width it actually gets (works in split panes and sidebars too) */
 .alt-header, .alt-stats, .callout[data-callout="grid"] > .callout-content, .am-root { container-type: inline-size; }
-.alt-stats { grid-template-columns: repeat(auto-fit, minmax(clamp(110px, 18cqi, 170px), 1fr)); }
 .callout[data-callout="grid"] > .callout-content { grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
 @container (min-width: 1100px) { .callout[data-callout="card"][data-callout-metadata*="wide"] { grid-column: span 2; } }
 @container (max-width: 540px) {
@@ -333,3 +332,24 @@ body:not(.alt-show-props) .workspace-leaf-content[data-type="markdown"] .metadat
 .callout[data-callout-metadata*="icon-lock"] { --callout-icon: lucide-lock; }
 /* dashboards: the big H1 is the title, the file name above it is not needed */
 .dashboard .inline-title { display: none; }
+
+/* ============ hero + compact tiles (dashboards) ============ */
+.alt-hero { position: relative; width: 100%; height: clamp(200px, 30vw, 340px); border-radius: 20px; overflow: hidden; margin: .2em 0 1em;
+  background-size: cover; background-position: center 40%; box-shadow: 0 10px 32px rgba(0, 0, 0, .3); }
+.alt-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(17, 17, 27, 0) 25%, rgba(17, 17, 27, .55) 60%, rgba(17, 17, 27, .92) 100%); }
+.alt-hero-inner { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 22px 28px 20px; color: #fff; }
+.alt-hero-kicker { font-size: .72em; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: rgb(var(--ctp-mauve, 203, 166, 247)); margin-bottom: 4px; }
+.alt-hero-title { font-size: clamp(1.7em, 4vw, 2.6em); font-weight: 800; line-height: 1.05; text-shadow: 0 2px 12px rgba(0, 0, 0, .6); }
+.alt-hero-sub { margin-top: 4px; font-size: 1.05em; opacity: .85; }
+.alt-hero-quote { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-style: italic; opacity: .9; max-width: 70ch; }
+.alt-hero-shuffle { cursor: pointer; opacity: .7; color: #fff; display: inline-flex; }
+.alt-hero-shuffle:hover { opacity: 1; }
+.alt-hero-shuffle .am-ico svg { width: 15px; height: 15px; }
+.alt-stats { grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)) !important; gap: 8px !important; margin: 0 0 1em !important; }
+.alt-tile { padding: 9px 12px 8px !important; border-radius: 12px !important; }
+.alt-tile-big { font-size: 1.35em !important; }
+.alt-tile-big.is-text { font-size: 1.05em !important; padding-top: .15em; }
+.alt-tile-label { font-size: .7em !important; }
+.alt-tile-icon { top: 8px !important; right: 9px !important; }
+.alt-tile-icon .am-ico svg { width: 15px !important; height: 15px !important; }
+.alt-actions { margin-top: 0 !important; }
