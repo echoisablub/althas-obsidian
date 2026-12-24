@@ -1387,6 +1387,7 @@ class AlthasMapPlugin extends Plugin {
   }
   // update check: looks for a newer version on GitHub and OFFERS it – nothing is installed without a click
   async checkUpdate(manual) {
+    if (!manual && this.app.plugins.enabledPlugins && this.app.plugins.enabledPlugins.has('obsidian42-brat')) return; // BRAT does the updating
     const BASE = 'https://raw.githubusercontent.com/echoisablub/althas-obsidian/main/';
     const get = async (f) => (await obsidian.requestUrl({ url: BASE + f + '?t=' + Date.now(), throw: true }));
     const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) > (y[i] || 0)) return true; if ((x[i] || 0) < (y[i] || 0)) return false; } return false; };
