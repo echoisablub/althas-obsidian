@@ -11,3 +11,14 @@ shared map, note headers, dashboards, live notes → session notes, auto-filled 
 ## Develop
 Edit `src/`, run `./build.sh`, bump `version` in `manifest.json` (and add it to `versions.json`), push.
 A GitHub Action creates the release automatically.
+
+## Feature blocks
+| Block | What it shows |
+|---|---|
+| `althas-banners` | the five nations' banners; they burn with the nation's `tension` (0-10) |
+| `althas-relations` | interactive map of who likes whom |
+| `althas-courier` | newspaper front page from the latest session (`gossip: ...` adds your own) |
+| `althas-achievements` | badges; own ones as `Name \| text \| icon \| [[Session]]` |
+| `althas-market` | private: rumors as goods, with buyers and risk |
+
+Also: "Previously on ..." intro (command or `intro` in `althas-actions`), sealed letters (`type: letter`), fog on the map, posters for NPCs.

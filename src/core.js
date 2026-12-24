@@ -61,9 +61,10 @@ const TOOLS = [
   ['ellipse', '@circle', 'Ellipse (E)'],
   ['area', '@pentagon', 'Area – click points, double-click to finish (P)'],
   ['measure', '@ruler', 'Measure distance – click points, double-click to stop (D)'],
+  ['reveal', '@cloud-fog', 'Clear the fog – drag over the map · with Alt: bring the fog back (G)'],
   ['erase', '@eraser', 'Eraser – click or drag over markings to delete them (X)'],
 ];
-const TOOL_KEYS = { v: 'select', m: 'marker', t: 'text', f: 'free', l: 'line', a: 'arrow', r: 'rect', e: 'ellipse', p: 'area', d: 'measure', x: 'erase' };
+const TOOL_KEYS = { v: 'select', m: 'marker', t: 'text', f: 'free', l: 'line', a: 'arrow', r: 'rect', e: 'ellipse', p: 'area', d: 'measure', x: 'erase', g: 'reveal' };
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 /* ---------------- data helpers ---------------- */
@@ -364,7 +365,7 @@ class MapView extends MarkdownRenderChild {
     this.registerEvent(this.app.vault.on('modify', (f) => {
       if (f.path !== this.dataFile.path) return;
       clearTimeout(this._reloadT);
-      this._reloadT = setTimeout(() => (this.drag || this.draft || this.erasing) ? (this._pendingReload = true) : this.reload(), 120);
+      this._reloadT = setTimeout(() => (this.drag || this.draft || this.erasing || this.reveal) ? (this._pendingReload = true) : this.reload(), 120);
     }));
     this._ro = new ResizeObserver(() => this.render());
     this._ro.observe(this.canvas);
@@ -450,6 +451,7 @@ class MapView extends MarkdownRenderChild {
     this.layerSel.onchange = () => { this.activeLayer = this.layerSel.value; this.plugin.settings.activeLayer = this.activeLayer; this.plugin.saveSettings(); };
     const g5 = h('div', 'am-group am-right', tb);
     const btn = (icon, tip, fn) => { const b = h('button', 'am-btn', g5, icon); b.title = tip; b.onclick = fn; return b; };
+    this.fogBtn = btn('@cloud', 'Fog over places you have not been to (only for you)', () => { this.plugin.settings.fog = this.plugin.settings.fog === false; this.plugin.saveSettings(); this.refreshToolbar(); this.render(); });
     this.routesBtn = btn('@route', 'Show character routes', () => { this.showRoutes = !this.showRoutes; this.plugin.settings.showRoutes = this.showRoutes; this.plugin.saveSettings(); this.refreshToolbar(); this.render(); });
     this.timeBtn = btn('@history', 'Time travel – show the map at an in-game date', () => { this.timeOn = !this.timeOn; this.buildTimebar(); this.refreshToolbar(); this.render(); });
     this.labelsBtn = btn('@tag', 'Show / hide labels', () => { this.showLabels = !this.showLabels; this.plugin.settings.showLabels = this.showLabels; this.plugin.saveSettings(); this.refreshToolbar(); this.render(); });
@@ -461,6 +463,7 @@ class MapView extends MarkdownRenderChild {
     this.canvas = h('div', 'am-canvas', body);
     this.svg = el('svg', { class: 'am-svg' }, this.canvas);
     this.imgEl = el('image', { preserveAspectRatio: 'none' }, this.svg);
+    this.fogEl = el('image', { preserveAspectRatio: 'none', class: 'am-fog' }, this.svg);
     this.gItems = el('g', {}, this.svg);
     this.gDraft = el('g', {}, this.svg);
     this.status = h('div', 'am-status', this.canvas);
@@ -515,6 +518,7 @@ class MapView extends MarkdownRenderChild {
     this.fillChk.style.display = ['rect', 'ellipse', 'area'].includes(t) ? '' : 'none';
     this.eraseChk.style.display = t === 'erase' ? '' : 'none';
     this.labelsBtn.classList.toggle('is-active', this.showLabels);
+    if (this.fogBtn) this.fogBtn.classList.toggle('is-active', this.plugin.settings.fog !== false);
     if (this.routesBtn) { this.routesBtn.classList.toggle('is-active', this.showRoutes); this.timeBtn.classList.toggle('is-active', this.timeOn); }
     this.layersBtn.classList.toggle('is-active', this.sidePanel === 'layers');
     const cur = this.layerSel.value;
@@ -585,6 +589,7 @@ class MapView extends MarkdownRenderChild {
     const panStart = () => { this.drag = { type: 'pan', sp, tx: this.view.tx, ty: this.view.ty }; };
     if (e.button === 1 || e.shiftKey && this.tool !== 'select' && this.tool !== 'erase') { panStart(); return; }
     const t = this.tool;
+    if (t === 'reveal') { this.reveal = { pts: [], r: Math.max(18, 46 / this.view.s), cover: e.altKey, gone: new Set() }; this.revealAt(p); return; }
     if (t === 'erase') { this.erasing = { ids: new Set(), removed: [] }; this.eraseAt(e); return; }
     if (t === 'select' && e.shiftKey) {
       const id = this.hitId(e);
@@ -645,6 +650,7 @@ class MapView extends MarkdownRenderChild {
     if (this.drag && this.drag.type === 'pan') {
       this.view.tx = this.drag.tx + sp[0] - this.drag.sp[0]; this.view.ty = this.drag.ty + sp[1] - this.drag.sp[1]; this.render(); return;
     }
+    if (this.reveal) { this.revealAt(p); return; }
     if (this.erasing) { this.eraseAt(e); return; }
     if (this.drag && this.drag.type === 'box') { this.drag.sp = sp; this.render(); return; }
     if (this.drag && this.drag.type === 'movemulti') {
@@ -672,6 +678,7 @@ class MapView extends MarkdownRenderChild {
     this.hover(e, sp);
   }
   onUp(e) {
+    if (this.reveal) { this.revealDone().catch(console.error); return; }
     if (this.erasing) {
       const er = this.erasing; this.erasing = null;
       if (er.ids.size) { const ids = [...er.ids]; if (ids.includes(this.selected)) { this.selected = null; if (this.sidePanel === 'item') this.sidePanel = null; } ids.forEach((id) => this.multi.delete(id)); this.renderSide(); this.store.mutate((d) => ids.forEach((id) => d.items.delete(id))).then(() => new Notice(`Erased ${ids.length} marking${ids.length > 1 ? 's' : ''}`)); }
@@ -892,7 +899,41 @@ class MapView extends MarkdownRenderChild {
       this.segTag(this.gItems, P[k], P[k + 1], (it.label ? it.label + ': ' : '') + this.fmtDist(px) + this.travelText(px), 'am-dist am-route-tag');
     }
   }
+  /* ---------- fog of war ---------- */
+  fogHoles() {
+    const H = [], nums = (s) => String(s || '').split(';').map((x) => x.split(',').map(Number)).filter((a) => a.length > 2 && !a.some(isNaN)), R = this.iw * 0.062, mc = this.app.metadataCache;
+    nums(this.cfg.known).forEach(([x, y, r]) => H.push([x, y, r]));
+    for (const it of this.data.items.values()) {
+      if (it.kind === 'reveal') { it.pts.forEach((p) => H.push([p[0], p[1], it.r || R * 0.7])); continue; }
+      if (it.kind !== 'marker') continue;
+      if ((it.style || {}).shape === 'token') { H.push([...it.pts[0], R]); (it.trail || []).forEach((q) => { if (q.date) H.push([...q.pt, R]); }); }
+      else if (it.link) { const f = mc.getFirstLinkpathDest(String(it.link).replace(/^\[\[|\]\]$/g, '').split('|')[0], this.sourcePath), fm = f && (mc.getFileCache(f) || {}).frontmatter; if (fm && fm.visited === true) H.push([...it.pts[0], R]); }
+    }
+    return H;
+  }
+  drawFog() {
+    const on = this.plugin.settings.fog !== false; this.fogEl.style.display = on ? '' : 'none'; if (!on) return;
+    const { s, tx, ty } = this.view, H = this.fogHoles(), key = JSON.stringify(H.map((q) => q.map(Math.round)));
+    if (key !== this._fogKey) {
+      this._fogKey = key; const k = 4, w = Math.ceil(this.iw / k), hh = Math.ceil(this.ih / k), c = document.createElement('canvas'); c.width = w; c.height = hh; const g = c.getContext('2d'), rnd = seeded('fog');
+      g.fillStyle = 'rgba(38,40,62,.86)'; g.fillRect(0, 0, w, hh);
+      for (let i = 0; i < 420; i++) { const x = rnd() * w, y = rnd() * hh, r = 14 + rnd() * 52, l = rnd() < 0.55, q = g.createRadialGradient(x, y, 0, x, y, r), a = 0.05 + rnd() * 0.1; q.addColorStop(0, l ? `rgba(172,180,214,${a})` : `rgba(20,20,34,${a})`); q.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = q; g.fillRect(x - r, y - r, 2 * r, 2 * r); }
+      g.globalCompositeOperation = 'destination-out';
+      for (const [x, y, r0] of H) { const r = (r0 * 1.35) / k, q = g.createRadialGradient(x / k, y / k, r * 0.45, x / k, y / k, r); q.addColorStop(0, 'rgba(0,0,0,1)'); q.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = q; g.beginPath(); g.arc(x / k, y / k, r, 0, 7); g.fill(); }
+      String(this.cfg.keep || '').split(';').map((x) => x.split(',').map(Number)).filter((a) => a.length === 4 && !a.some(isNaN)).forEach(([x, y, a, b]) => { g.shadowColor = '#000'; g.shadowBlur = 8; g.fillStyle = '#000'; g.fillRect(x / k, y / k, a / k, b / k); g.shadowBlur = 0; });
+      this.fogEl.setAttribute('href', c.toDataURL());
+    }
+    this.fogEl.setAttribute('x', tx); this.fogEl.setAttribute('y', ty); this.fogEl.setAttribute('width', this.iw * s); this.fogEl.setAttribute('height', this.ih * s);
+  }
+  revealAt(p) { const R = this.reveal, r = R.r; const l = R.pts[R.pts.length - 1]; if (R.cover) { for (const it of [...this.data.items.values()]) if (it.kind === 'reveal' && it.pts.some((q) => dist(q, p) < r)) { R.gone.add(it.id); this.data.items.delete(it.id); } } else if (!l || dist(l, p) > r * 0.45) { R.pts.push(p.map(Math.round)); this.data.items.set('fog-draft', { id: 'fog-draft', kind: 'reveal', pts: R.pts, r }); } this.render(); }
+  async revealDone() {
+    const R = this.reveal; this.reveal = null; this.data.items.delete('fog-draft');
+    if (R.cover) { if (R.gone.size) await this.store.mutate((d) => R.gone.forEach((id) => d.items.delete(id))); return; }
+    if (!R.pts.length) return; const it = { t: 'item', id: uid('f'), layer: 'L-fog', kind: 'reveal', pts: R.pts, r: Math.round(R.r), author: this.plugin.settings.userName || '', created: nowIso(), updated: nowIso() };
+    this.data.items.set(it.id, it); this.render(); await this.store.mutate((d) => { d.items.set(it.id, it); });
+  }
   visible(it) {
+    if (it.kind === 'reveal') return false;
     if (this.hidden.has(it.layer)) return false;
     if (this.authorFilter && (it.author || '') !== this.authorFilter) return false;
     return true;
@@ -903,6 +944,7 @@ class MapView extends MarkdownRenderChild {
     this.imgEl.setAttribute('href', this.imgSrc);
     this.imgEl.setAttribute('x', tx); this.imgEl.setAttribute('y', ty);
     this.imgEl.setAttribute('width', this.iw * s); this.imgEl.setAttribute('height', this.ih * s);
+    this.drawFog();
     this.gItems.innerHTML = ''; this.gDraft.innerHTML = '';
     if (this.showRoutes) this.drawRoutes();
     const items = [...this.data.items.values()].filter((i) => this.visible(i)).map((i) => this.atTime(i)).filter(Boolean);
@@ -1387,7 +1429,7 @@ class AlthasMapPlugin extends Plugin {
       box.textContent = `Map data – ${d.items.size} markings on ${d.layers.size || 3} layers by ${authors.size} people. Managed by the Althas Map plugin; edit on the map.`;
     });
     this.addSettingTab(new AlthasMapSettingTab(this.app, this));
-    this.companion = new Companion(this); this.companion.install();
+    this.companion = new Companion(this); this.features = new Features(this); this.companion.install(); this.features.install();
     this.addCommand({ id: 'check-update', name: 'Check for plugin updates', callback: () => this.checkUpdate(true) });
     this.app.workspace.onLayoutReady(() => { setTimeout(() => this.checkUpdate(false), 15000); });
     this.registerInterval(window.setInterval(() => this.checkUpdate(false), 6 * 3600 * 1000));
@@ -1486,6 +1528,8 @@ class AlthasMapSettingTab extends PluginSettingTab {
     c.createEl('h3', { text: 'Automation' });
     const tog = (key, name, desc) => new Setting(c).setName(name).setDesc(desc).addToggle((t) => t.setValue(this.plugin.settings[key] !== false).onChange(async (v) => { this.plugin.settings[key] = v; await this.plugin.saveSettings(); if (key === 'headers') this.plugin.companion.applyHeaders(false); }));
     tog('headers', 'Pretty note headers', 'Header with portrait, badges and links on NPC, place, nation, session, quest … notes.');
+    tog('moods', 'Nation moods', 'Notes take the colour of their nation, with a little snow, sparks, leaves … on the picture.');
+    tog('fog', 'Fog on the map', 'Hides places nobody has been to yet. Only changes your own view.');
     tog('autoPublishFlags', 'Put new world notes on the website', 'NPCs, places, nations, events, lore, quests and items in Shared get dg-publish automatically – unless they have secret: true. Sessions and anything in Secrets / your private folder never.');
     tog('autoPublish', 'Publish the website by itself', 'Every 20 min (and after finishing a session) if something marked for the website changed. Only on the device where Digital Garden is set up.');
     tog('askNewNotes', 'Ask what a new note is', 'When you click a link to a note that does not exist yet, choose person / place / quest … and it lands in the right folder with everything filled in.');
