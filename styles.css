@@ -474,3 +474,5 @@ button.alf-seal { position: absolute; z-index: 5; left: 50%; top: 60%; width: 92
 .alf-rel-wrap { container-type: inline-size; } .alf-rel-svg { max-height: 78vh; }
 .alf-rel-bar { position: absolute; z-index: 2; right: 14px; top: 14px; margin: 0; flex-direction: column; gap: 2px; } button.alf-rel-f { background: transparent; justify-content: flex-start; padding: 3px 9px; } button.alf-rel-f:hover { background: var(--background-modifier-hover); }
 @container (max-width: 760px) { .alf-rel-bar { position: static; flex-direction: row; padding: 10px 10px 0; } }
+/* the paper has its own masthead */
+.alt-header.alt-type-courier { display: none; }
