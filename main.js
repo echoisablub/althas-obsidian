@@ -1888,6 +1888,7 @@ class Companion {
   // ---------- auto-filled properties (derived from links, so nobody has to type them) ----------
   queueAutoProps() { clearTimeout(this._apT); this._apT = setTimeout(() => this.autoProps().catch((e) => console.error('Althas: auto properties', e)), 8000); }
   async autoProps() {
+    if (!this.settled()) return;
     if (this.s.autoProps === false) return;
     const shared = this.sharedRoot(); if (shared === null) return;
     const RL = this.app.metadataCache.resolvedLinks || {};
@@ -2058,6 +2059,7 @@ class Companion {
   }
   // clicking a not-yet-existing [[link]] makes an empty note – ask what it is and put it where it belongs
   async classifyNew(f) {
+    if (!this.settled()) return;
     if (this.s.askNewNotes === false || !(f instanceof TFile) || f.extension !== 'md') return;
     await new Promise((r) => setTimeout(r, 400));
     if (!this.app.vault.getAbstractFileByPath(f.path)) return;
@@ -2208,6 +2210,7 @@ class Companion {
     return true;
   }
   async autoFlag(f) {
+    if (!this.settled()) return;
     if (this.s.autoPublishFlags === false || !(f instanceof TFile) || f.extension !== 'md' || !this.isPublicCandidate(f)) return;
     const fm = this.fm(f); if (!fm || !PUBLIC_TYPES.has(fm.type)) return;
     const secret = fm.secret === true || fm.secret === 'true' || asList(fm.tags).some((t) => /^#?secret$/i.test(t));
@@ -2230,6 +2233,7 @@ class Companion {
 
   // ---------- 5. relations canvas keeps up with new people ----------
   async syncRelations() {
+    if (!this.settled()) return;
     if (this.s.autoRelations === false) return;
     const shared = this.sharedRoot(); if (shared === null) return;
     const cf = this.app.vault.getAbstractFileByPath(this.join(shared, '03 World/Relations.canvas')); if (!(cf instanceof TFile)) return;
@@ -2268,12 +2272,37 @@ class Companion {
   }
 
   // ---------- 6. private area appears by itself ----------
+  // A fresh vault fills up bit by bit while Relay downloads Shared. Until that is over nothing is written automatically.
+  settled() { return this._ok === true; }
+  starterReady() {
+    const shared = this.sharedRoot(); if (shared === null) return false;
+    const st = this.app.vault.getAbstractFileByPath(this.join(shared, '99 System/Setup/Private Starter')); if (!st || !st.children) return false;
+    const one = (n) => st.children.some((c) => c instanceof TFile && c.basename === n && (this.fm(c) || {}).type);
+    return one('Home (private)') && one('My Character');
+  }
+  async settle(quiet) {
+    const p = this.plugin; if (this._ok || this._settling) return;
+    if (this.sharedRoot() !== null && this.privateRoot() !== null) { this._ok = true; return; }
+    this._last = Date.now(); const t0 = Date.now(), touch = (f) => { if (f && f.extension === 'md') this._last = Date.now(); };
+    for (const ev of ['create', 'modify']) p.registerEvent(this.app.vault.on(ev, touch));
+    this._settling = true; let told = false;
+    return new Promise((done) => {
+      const id = window.setInterval(() => {
+        if (this.sharedRoot() === null) { this._last = Date.now(); return; }
+        if (!told) { told = true; new Notice('Shared is loading. Keep Obsidian open, your private area comes right after.', 12000); }
+        if (Date.now() - this._last < quiet) return;
+        if (!this.starterReady() && Date.now() - t0 < 30 * 60000 && this.s.autoPrivate !== false) return;
+        window.clearInterval(id); this._settling = false; this._ok = true; done();
+      }, Math.min(2000, quiet / 3));
+      p.registerInterval(id);
+    });
+  }
   async ensurePrivateArea() {
     if (this.s.autoPrivate === false || this.privateRoot() !== null) return;
     const shared = this.sharedRoot(); if (shared === null) return;
     const starter = this.app.vault.getAbstractFileByPath(this.join(shared, '99 System/Setup/Private Starter')); if (!starter || !starter.children) return;
     let name = this.s.userName;
-    if (!name) { name = await ask(this.app, 'Who are you? (your character name – your private area gets this name)', '', 'e.g. Pulke'); if (!name) return; this.s.userName = name.trim(); }
+    if (!name) { name = await ask(this.app, 'Who are you? Type your character\'s name (or DM). Your private area gets this name.', '', 'e.g. Pulke or DM'); if (!name) return; this.s.userName = name.trim(); }
     const root = this.join(this.campaignRoot(), safeName(name));
     if (this.app.vault.getAbstractFileByPath(root)) { this.s.privateFolder = root; await this.plugin.saveSettings(); return; }
     const copy = async (folder, dest) => {
@@ -2318,6 +2347,7 @@ class Companion {
       p.registerEvent(this.app.vault.on('create', (f) => { this.classifyNew(f).catch(console.error); }));
       p.registerEvent(this.app.metadataCache.on('changed', (f) => { this.autoFlag(f).catch(console.error); this.queueAutoProps(); clearTimeout(this._relT); this._relT = setTimeout(() => this.syncRelations().catch(console.error), 6000); }));
       setTimeout(async () => {
+        await this.settle(25000);
         try { await this.ensurePrivateArea(); } catch (e) { console.error(e); }
         for (const f of this.files()) await this.autoFlag(f).catch(() => {});
         this.syncRelations().catch(console.error);
@@ -3318,7 +3348,7 @@ class Tidy {
     p.registerEvent(this.app.vault.on('modify', (f) => this.changed(f, false)));
     p.addCommand({ id: 'quick-note', name: 'Quick note (goes into the live notes)', hotkeys: [{ modifiers: ['Mod', 'Shift'], key: 'l' }], callback: () => this.quick() });
     this.rib = p.addRibbonIcon('pencil-line', 'Althas: quick note', () => this.quick()); p.addRibbonIcon('ellipsis', 'Althas: show everything / tidy up', () => { this.showAll = !this.showAll; this.ribbon(); });
-    this.app.workspace.onLayoutReady(() => { p.registerEvent(this.app.vault.on('create', (f) => this.changed(f, true))); setTimeout(() => this.scan().catch(console.error), 20000); this.ribbon(); setTimeout(() => this.ribbon(), 2500); });
+    this.app.workspace.onLayoutReady(() => { p.registerEvent(this.app.vault.on('create', (f) => this.changed(f, true))); const first = () => (this.c.settled() ? this.scan().catch(console.error) : setTimeout(first, 5000)); setTimeout(first, 20000); this.ribbon(); setTimeout(() => this.ribbon(), 2500); });
     p.registerInterval(window.setInterval(() => this.ribbon(), 15000)); p.register(() => { document.body.classList.remove('alt-tidy'); document.querySelectorAll('.alt-hide').forEach((a) => a.classList.remove('alt-hide')); });
   }
 }

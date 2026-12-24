@@ -65,7 +65,7 @@ class Tidy {
     p.registerEvent(this.app.vault.on('modify', (f) => this.changed(f, false)));
     p.addCommand({ id: 'quick-note', name: 'Quick note (goes into the live notes)', hotkeys: [{ modifiers: ['Mod', 'Shift'], key: 'l' }], callback: () => this.quick() });
     this.rib = p.addRibbonIcon('pencil-line', 'Althas: quick note', () => this.quick()); p.addRibbonIcon('ellipsis', 'Althas: show everything / tidy up', () => { this.showAll = !this.showAll; this.ribbon(); });
-    this.app.workspace.onLayoutReady(() => { p.registerEvent(this.app.vault.on('create', (f) => this.changed(f, true))); setTimeout(() => this.scan().catch(console.error), 20000); this.ribbon(); setTimeout(() => this.ribbon(), 2500); });
+    this.app.workspace.onLayoutReady(() => { p.registerEvent(this.app.vault.on('create', (f) => this.changed(f, true))); const first = () => (this.c.settled() ? this.scan().catch(console.error) : setTimeout(first, 5000)); setTimeout(first, 20000); this.ribbon(); setTimeout(() => this.ribbon(), 2500); });
     p.registerInterval(window.setInterval(() => this.ribbon(), 15000)); p.register(() => { document.body.classList.remove('alt-tidy'); document.querySelectorAll('.alt-hide').forEach((a) => a.classList.remove('alt-hide')); });
   }
 }
