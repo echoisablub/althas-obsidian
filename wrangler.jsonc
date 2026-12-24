@@ -1,0 +1,9 @@
+{
+  // Lets Cloudflare publish the sync storage when the whole repository is connected. The code is in server/.
+  "name": "althas-obsidian",
+  "main": "server/src/worker.js",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "durable_objects": { "bindings": [{ "name": "PARTY", "class_name": "Party" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Party"] }]
+}
