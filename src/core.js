@@ -774,7 +774,7 @@ class MapView extends MarkdownRenderChild {
   /* ---------- create / update / delete ---------- */
   async ensureUser() {
     if (this.plugin.settings.userName) return this.plugin.settings.userName;
-    const n = await ask(this.app, 'Who are you? (shown on everything you put on the map)', '', 'e.g. Léonie');
+    const n = await ask(this.app, 'Who are you? (shown on everything you put on the map)', '', 'e.g. Pulke');
     if (!n) return null;
     this.plugin.settings.userName = n.trim(); await this.plugin.saveSettings();
     return this.plugin.settings.userName;
@@ -1429,7 +1429,7 @@ class AlthasMapPlugin extends Plugin {
       box.textContent = `Map data – ${d.items.size} markings on ${d.layers.size || 3} layers by ${authors.size} people. Managed by the Althas Map plugin; edit on the map.`;
     });
     this.addSettingTab(new AlthasMapSettingTab(this.app, this));
-    this.companion = new Companion(this); this.features = new Features(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install(); this.lists = new Lists(this); this.lists.install(); this.tidy = new Tidy(this); this.tidy.install();
+    this.companion = new Companion(this); this.features = new Features(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install(); this.lists = new Lists(this); this.lists.install(); this.tidy = new Tidy(this); this.tidy.install(); this.sync = new Sync(this); this.sync.install();
     this.addCommand({ id: 'check-update', name: 'Check for plugin updates', callback: () => this.checkUpdate(true) });
     this.app.workspace.onLayoutReady(() => { setTimeout(() => this.checkUpdate(false), 15000); });
     this.registerInterval(window.setInterval(() => this.checkUpdate(false), 6 * 3600 * 1000));
@@ -1523,8 +1523,9 @@ class AlthasMapSettingTab extends PluginSettingTab {
   display() {
     const c = this.containerEl; c.empty();
     new Setting(c).setName('Your name').setDesc('Saved on everything you put on the map, so the others see who placed it.')
-      .addText((t) => t.setPlaceholder('e.g. Léonie').setValue(this.plugin.settings.userName).onChange(async (v) => { this.plugin.settings.userName = v.trim(); await this.plugin.saveSettings(); }));
+      .addText((t) => t.setPlaceholder('e.g. Pulke').setValue(this.plugin.settings.userName).onChange(async (v) => { this.plugin.settings.userName = v.trim(); await this.plugin.saveSettings(); }));
     new Setting(c).setName('Show labels').addToggle((t) => t.setValue(this.plugin.settings.showLabels !== false).onChange(async (v) => { this.plugin.settings.showLabels = v; await this.plugin.saveSettings(); }));
+    if (this.plugin.sync) new Setting(c).setName('Sync with the party').setDesc('Shares the shared folder live. Free, encrypted, no account needed.').addButton((b) => b.setButtonText('Open').setCta().onClick(() => new SyncModal(this.plugin.sync).open()));
     c.createEl('h3', { text: 'Automation' });
     const tog = (key, name, desc) => new Setting(c).setName(name).setDesc(desc).addToggle((t) => t.setValue(this.plugin.settings[key] !== false).onChange(async (v) => { this.plugin.settings[key] = v; await this.plugin.saveSettings(); if (key === 'headers') this.plugin.companion.applyHeaders(false); }));
     tog('headers', 'Pretty note headers', 'Header with portrait, badges and links on NPC, place, nation, session, quest … notes.');

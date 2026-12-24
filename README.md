@@ -35,3 +35,6 @@ Also: "Previously on ..." intro (command or `intro` in `althas-actions`), sealed
 
 ## Tabletop Simulator
 The DM hosts the table and presses *Connect* in the DM cockpit (command *Open my DM cockpit*). Then notes get a "send to table" button, letters arrive with a seal, the banners follow the tension, and lines from the Scribe board land in *Table Log*. Everything stays on that computer: the plugin talks to the game's own editor ports 39999 and 39998 on localhost.
+
+## Sync for the whole party
+The plugin can keep the shared folder in sync live for everyone, without a subscription. One person sets up a small free storage, the others only paste an invite. See [server/README.md](server/README.md).

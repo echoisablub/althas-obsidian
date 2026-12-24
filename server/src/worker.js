@@ -1,0 +1,26 @@
+// Althas Sync on Cloudflare (free plan): one Durable Object with its own small database.
+import { DurableObject } from 'cloudflare:workers';
+import { Room, handle } from './room.js';
+
+export class Party extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.room = new Room({ run: (q, ...a) => ctx.storage.sql.exec(q, ...a).toArray() });
+  }
+  async fetch(req) {
+    if ((req.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') return handle(this.room, req);
+    const [, token, claim] = (req.headers.get('Sec-WebSocket-Protocol') || '').split(',').map((x) => x.trim());
+    const ok = await this.room.allowed(token, claim === 'claim'), [client, server] = Object.values(new WebSocketPair());
+    const res = () => new Response(null, { status: 101, webSocket: client, headers: { 'Sec-WebSocket-Protocol': 'althas' } });
+    if (!ok) { server.accept(); server.close(4401, 'wrong key'); return res(); }
+    this.ctx.acceptWebSocket(server); return res(); // sleeps for free while nobody types
+  }
+  webSocketMessage(ws, msg) {
+    if (typeof msg === 'string') return;
+    const wrap = (s) => ({ send: (b) => { try { s.send(b); } catch (e) { /* gone */ } } });
+    try { this.room.message(wrap(ws), this.ctx.getWebSockets().filter((x) => x !== ws).map(wrap), msg); } catch (e) { console.error(e); try { ws.close(1011, 'error'); } catch (x) { /* gone */ } }
+  }
+  webSocketClose(ws, code) { try { ws.close(code === 1005 || code === 1006 ? 1000 : code); } catch (e) { /* gone */ } }
+}
+
+export default { fetch(req, env) { return env.PARTY.get(env.PARTY.idFromName('party')).fetch(req); } };

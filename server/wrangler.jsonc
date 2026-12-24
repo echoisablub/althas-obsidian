@@ -1,0 +1,7 @@
+{
+  "name": "althas-sync",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-10-01",
+  "durable_objects": { "bindings": [{ "name": "PARTY", "class_name": "Party" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Party"] }]
+}

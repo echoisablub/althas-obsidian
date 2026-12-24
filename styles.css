@@ -541,3 +541,14 @@ body .alt-hide.alt-hide { display: none !important; }
 .all-news { border-radius: 16px; padding: 11px 15px; margin-bottom: 1em; background: linear-gradient(100deg, rgba(137, 180, 250, .14), transparent 70%), var(--background-secondary); } .all-news-h { display: flex; align-items: center; gap: 9px; } .all-news-h > .am-ico svg { width: 17px; height: 17px; color: #89b4fa; } .all-news-h button { margin-left: auto; height: 26px; } .all-news-l { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
 button.all-chip { display: flex; align-items: center; gap: 8px; height: auto; padding: 5px 12px; border-radius: 20px; border: 0; box-shadow: none; background: var(--background-primary); color: var(--text-normal); max-width: 100%; } button.all-chip:hover { background: var(--background-modifier-hover); } .all-chip .am-ico svg { width: 14px; height: 14px; } .all-chip span:not(.am-ico) { overflow: hidden; text-overflow: ellipsis; } .all-chip small { color: var(--text-faint); }
 .all-quick input { font-size: 1.15em; height: 44px; width: 100%; } .all-quick-k { display: flex; flex-wrap: wrap; gap: 6px; } .all-quick-k button { height: 30px; border-radius: 16px; background: transparent; box-shadow: none; } .all-quick-k button.is-active { background: var(--interactive-accent); color: var(--text-on-accent); }
+
+/* sync */
+.alx-bar { display: inline-flex; align-items: center; gap: 5px; }
+.alx-ico { display: inline-flex; } .alx-ico svg { width: 14px; height: 14px; }
+.alx-cursor { position: relative; border-left: 2px solid var(--who); margin: 0 -1px; }
+.alx-name { position: absolute; left: -2px; bottom: 100%; padding: 0 5px; border-radius: 4px 4px 4px 0; background: var(--who); color: #11111b; font: 600 10px/15px var(--font-interface); white-space: nowrap; pointer-events: none; opacity: .92; z-index: 5; }
+.alx-select { background: color-mix(in srgb, var(--who) 28%, transparent); }
+.alx-modal .alx-state { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 2px; }
+.alx-modal .alx-state::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--text-faint); }
+.alx-modal .alx-state.is-live::before { background: var(--color-green); } .alx-modal .alx-state.is-stopped::before { background: var(--color-red); } .alx-modal .alx-state.is-busy::before, .alx-modal .alx-state.is-connecting::before { background: var(--color-yellow); }
+.alx-soft { color: var(--text-muted); margin-top: 0; } .alx-err { color: var(--text-error); } .alx-modal details { margin: 8px 0; } .alx-modal summary { color: var(--text-muted); cursor: pointer; }

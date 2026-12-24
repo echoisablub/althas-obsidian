@@ -1,0 +1,384 @@
+// ===================== Althas sync: the shared folder, live, for the whole party =====================
+// Text is a CRDT (Yjs), pictures are stored by content. Everything is encrypted here, the storage never sees a word. Only the shared folder is touched.
+const { Y: Yjs, diff: fastDiff } = AlthasLib;
+const SYNC_MAX = 25 * 1024 * 1024, SYNC_PART = 1000 * 1024, SYNC_SNAP = 80;
+const SYNC_COLORS = ['#cba6f7', '#89b4fa', '#a6e3a1', '#fab387', '#f38ba8', '#94e2d5'];
+const syncKeyOf = (p) => p.normalize('NFC').toLowerCase();
+const syncB64 = (u) => btoa(String.fromCharCode(...u)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const syncUnb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const syncHex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+const syncText = (d) => d.getText('t');
+const syncState = (d) => Yjs.encodeStateAsUpdate(d);
+const syncWait = (ms) => new Promise((r) => setTimeout(r, ms));
+const syncPack = (head, body) => { const h = new TextEncoder().encode(JSON.stringify(head)), b = body || new Uint8Array(0), o = new Uint8Array(4 + h.length + b.length); new DataView(o.buffer).setUint32(0, h.length); o.set(h, 4); o.set(b, 4 + h.length); return o; };
+const syncUnpack = (buf) => { const u = new Uint8Array(buf), n = new DataView(buf).getUint32(0); return { h: JSON.parse(new TextDecoder().decode(u.subarray(4, 4 + n))), body: u.slice(4 + n) }; };
+// "https://host#key"
+function parseInvite(s) {
+  const m = /(https?:\/\/[^\s#]+?)\/?#([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/.exec(String(s || '')); return m ? { host: m[1], secret: m[2] } : null;
+}
+// Turns the text into `next` with the smallest possible edits
+function syncApplyDiff(doc, next, origin) {
+  const t = syncText(doc), now = t.toString(); if (now === next) return false;
+  doc.transact(() => { let i = 0; for (const [op, s] of fastDiff(now, next)) { if (op === 0) i += s.length; else if (op === -1) t.delete(i, s.length); else { t.insert(i, s); i += s.length; } } }, origin); return true;
+}
+
+// Repeats on `doc` what was typed between `before` and `after`, even if the text there has moved on
+function syncCarry(doc, before, after, origin) {
+  const t = syncText(doc), move = fastDiff(before, t.toString()), at = (p) => { let a = 0, b = 0; for (const [op, s] of move) { if (op === 1) { b += s.length; continue; } if (p <= a + s.length) return op === 0 ? b + p - a : b; a += s.length; if (op === 0) b += s.length; } return b; };
+  const todo = []; let i = 0; for (const [op, s] of fastDiff(before, after)) { if (op === 1) todo.push([at(i), 0, s]); else { if (op === -1) todo.push([at(i), at(i + s.length) - at(i), '']); i += s.length; } } if (!todo.length) return false;
+  doc.transact(() => { for (const [p, del, ins] of todo.reverse()) { if (del > 0) t.delete(p, del); if (ins) t.insert(p, ins); } }, origin); return true;
+}
+
+class SyncCrypto {
+  static async make(secret) {
+    const c = new SyncCrypto(), te = new TextEncoder(), raw = await crypto.subtle.importKey('raw', syncUnb64(secret), 'HKDF', false, ['deriveBits', 'deriveKey']);
+    const p = (info) => ({ name: 'HKDF', hash: 'SHA-256', salt: te.encode('althas-sync'), info: te.encode(info) });
+    c.token = syncHex(await crypto.subtle.deriveBits(p('auth'), raw, 256)); c.salt = syncHex(await crypto.subtle.deriveBits(p('names'), raw, 256));
+    c.key = await crypto.subtle.deriveKey(p('notes'), raw, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); return c;
+  }
+  async seal(data, tag) { const iv = crypto.getRandomValues(new Uint8Array(12)), e = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(tag) }, this.key, data)), o = new Uint8Array(12 + e.length); o.set(iv); o.set(e, 12); return o; }
+  async open(data, tag) { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.subarray(0, 12), additionalData: new TextEncoder().encode(tag) }, this.key, data.subarray(12))); }
+  async name(hash) { return syncHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(this.salt + hash))); }
+}
+
+// small memory on this computer, so nothing is lost offline
+class SyncStore {
+  static open(name) { return new Promise((ok, no) => { const r = indexedDB.open(name, 1); r.onupgradeneeded = () => { r.result.createObjectStore('docs', { keyPath: 'id' }); r.result.createObjectStore('kv'); }; r.onsuccess = () => { const s = new SyncStore(); s.db = r.result; ok(s); }; r.onerror = () => no(r.error); }); }
+  all() { return new Promise((ok, no) => { const t = this.db.transaction(['docs', 'kv']), d = t.objectStore('docs').getAll(), k = t.objectStore('kv').get('state'); t.oncomplete = () => ok({ docs: d.result, state: k.result || {} }); t.onerror = () => no(t.error); }); }
+  save(docs, state) { return new Promise((ok, no) => { const t = this.db.transaction(['docs', 'kv'], 'readwrite'); for (const d of docs) t.objectStore('docs').put(d); t.objectStore('kv').put(state, 'state'); t.oncomplete = () => ok(); t.onerror = () => no(t.error); }); }
+  close() { this.db.close(); }
+}
+
+class Sync {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.status = 'off'; this.people = new Map(); this.big = []; this.loaded = new WeakMap(); this.own = new Map(); this.born = new WeakMap(); this.held = new WeakSet(); this.watchers = new Set(); }
+  config() { try { return this.app.loadLocalStorage('althas-sync') || null; } catch (e) { return null; } } // kept outside the vault, so the key never ends up in a backup or on GitHub
+  setConfig(v) { this.app.saveLocalStorage('althas-sync', v); return this.remember(v); }
+  // Obsidian writes its local storage late, a crash right after joining would forget the invite. So it is also kept here.
+  async remember(v) { try { const s = await SyncStore.open('althas-sync-' + (this.app.appId || 'vault')); if (v !== undefined) await s.save([], v || {}); const o = (await s.all()).state; s.close(); return o.secret ? o : null; } catch (e) { return null; } }
+  say(status, detail) { this.status = status; this.detail = detail || ''; this.watchers.forEach((w) => w()); }
+  inside(p) { return p.startsWith(this.root + '/') && !/(^|\/)(_to_delete|\.[^/]*)(\/|$)/.test(p.slice(this.root.length + 1)); }
+  file(p) { const f = this.app.vault.getAbstractFileByPath(p); return f instanceof TFile ? f : null; }
+  get online() { return this.status === 'live'; }
+
+  // ---------- start and stop ----------
+  relayInTheWay(root) {
+    const r = this.app.plugins && this.app.plugins.plugins && this.app.plugins.plugins['system3-relay']; if (!r) return false;
+    const list = []; try { const s = r.sharedFolders; if (s) (s.items ? s.items() : Array.from(s._set || s)).forEach((x) => list.push(x.path)); } catch (e) { /* other version */ }
+    return this.app.vault.adapter.read(this.app.vault.configDir + '/plugins/system3-relay/data.json').then((t) => { for (const x of JSON.parse(t).sharedFolders || []) list.push(x.path); }).catch(() => {}).then(() => list.some((p) => p && (p === root || root.startsWith(p + '/') || p.startsWith(root + '/'))));
+  }
+  async start() {
+    const cfg = this.config(); if (!cfg || this.on) return; this.on = true; this.root = cfg.folder || this.c.sharedRoot() || 'Shared'; this.gen = (this.gen || 0) + 1;
+    try {
+      if (await this.relayInTheWay(this.root)) { this.on = false; this.say('stopped', 'Relay is still syncing this folder. Two syncs on one folder would double your text, so switch Relay off first.'); return; }
+      this.crypto = await SyncCrypto.make(cfg.secret); this.host = cfg.host;
+      const id = (await this.crypto.name('store')).slice(0, 16); this.store = await SyncStore.open('althas-sync-' + (this.app.appId || 'vault') + '-' + id + '-' + syncKeyOf(this.root));
+      const { docs, state } = await this.store.all();
+      this.seq = state.seq || 0; this.known = state.known || {}; this.hashes = state.hashes || {}; this.recs = new Map(); this.touched = new Set(); this.sentN = 0;
+      for (const d of docs) this.rec(d.id, d);
+      this.meta = this.rec('meta'); this.files = this.meta.doc.getMap('files'); this.reindex();
+      this.files.observeDeep((ev, tr) => { this.reindex(); if (tr.origin === 'remote') this.later('reconcile', 250, () => this.job(() => this.reconcile())); });
+      if (!this.app.vault.getAbstractFileByPath(this.root)) await this.app.vault.createFolder(this.root).catch(() => {});
+      this.first = !Object.keys(this.known).length; this.say('connecting');
+      await this.job(() => this.scanLocal()); this.connect();
+    } catch (e) { console.error('Althas sync', e); this.on = false; this.say('stopped', String(e.message || e)); }
+  }
+  async stop() {
+    if (!this.on) return; this.on = false; this.gen++; for (const k of Object.keys(this.timers || {})) clearTimeout(this.timers[k]); this.timers = {}; clearInterval(this.beat);
+    for (const r of this.recs.values()) this.flush(r); await (this.out || Promise.resolve()).catch(() => {}); await this.queue; await this.save(); if (this.ws) { this.ws.onclose = null; this.ws.close(); this.ws = null; } this.store.close(); this.people.clear(); this.say('off');
+  }
+  later(k, ms, fn) { this.timers = this.timers || {}; clearTimeout(this.timers[k]); this.timers[k] = setTimeout(() => { delete this.timers[k]; if (this.on) fn(); }, ms); }
+  job(fn) { const g = this.gen; this.queue = (this.queue || Promise.resolve()).then(() => (this.on && g === this.gen ? fn() : null)).catch((e) => { console.warn('Althas sync, trying again', e); this.later('reconcile', 3000, () => this.job(() => this.reconcile())); }); return this.queue; } // one thing at a time
+
+  // ---------- documents ----------
+  rec(id, saved) {
+    let r = this.recs.get(id); if (r) return r;
+    const doc = new Yjs.Doc(); r = { id, doc, base: null, dirty: false, n: 0, got: false, pend: [], ring: [] }; this.recs.set(id, r);
+    if (saved) { Yjs.applyUpdate(doc, saved.state, 'remote'); r.base = saved.base || null; r.dirty = !!saved.dirty; r.n = saved.n || 0; r.got = true; }
+    doc.on('update', (u, origin) => {
+      r.got = true; this.touch(r); if (origin !== 'remote') { r.dirty = true; r.pend.push(u); this.later('flush' + id, 350, () => this.flush(r)); }
+      if (id !== 'meta') this.changed(r, origin);
+    });
+    return r;
+  }
+  touch(r) { this.touched.add(r.id); this.later('save', 1000, () => this.save()); }
+  async save() {
+    if (!this.store || !this.touched) return; const ids = [...this.touched]; this.touched.clear();
+    const docs = ids.map((i) => this.recs.get(i)).filter(Boolean).map((r) => ({ id: r.id, state: syncState(r.doc), base: r.base, dirty: r.dirty, n: r.n }));
+    try { await this.store.save(docs, { seq: this.seq, known: { ...this.known }, hashes: { ...this.hashes } }); } catch (e) { ids.forEach((i) => this.touched.add(i)); if (this.on) console.error('Althas sync', e); }
+  }
+  reindex() {
+    const map = new Map(), twins = []; this.files.forEach((v, id) => { if (v.get('d')) return; const k = syncKeyOf(v.get('p')), o = map.get(k); if (!o) map.set(k, id); else { twins.push(o < id ? id : o); map.set(k, o < id ? o : id); } }); this.index = map; this.twins = twins;
+  }
+  idOf(p) { return this.index.get(syncKeyOf(p)); }
+  // A rename by someone else may not have reached this disk yet: what lies here goes by the name it has here.
+  idAt(p) { for (const id in this.known) if (this.known[id] === p) { const v = this.files.get(id); if (v && !v.get('d')) return id; } const id = this.idOf(p); return id && (!this.known[id] || this.known[id] === p || !this.file(this.known[id])) ? id : undefined; }
+  disk(id) { const k = this.known[id]; return k && this.file(k) ? k : this.files.get(id).get('p'); }
+
+  // ---------- connection ----------
+  connect() {
+    if (!this.on) return; const gen = this.gen, ws = new WebSocket(this.host.replace(/^http/, 'ws') + '/ws', ['althas', this.crypto.token].concat((this.config() || {}).claim ? ['claim'] : [])); ws.binaryType = 'arraybuffer'; this.ws = ws; this.ready = false; let chain = Promise.resolve();
+    const alive = () => this.ws === ws && gen === this.gen;
+    ws.onopen = () => { this.heard = Date.now(); ws.send(syncPack({ t: 'hello', since: this.seq })); };
+    ws.onmessage = (e) => { this.heard = Date.now(); chain = chain.then(() => (alive() ? this.receive(e.data) : null)).catch((x) => console.error('Althas sync', x)); };
+    ws.onclose = (e) => {
+      if (!alive()) return; this.ws = null; this.ready = false; this.people.clear(); clearInterval(this.beat); this.showCursors();
+      if (e.code === 4401) { this.say('stopped', 'The key does not fit. Ask for a new invite.'); return; }
+      this.tries = Math.min((this.tries || 0) + 1, 6); this.say('offline'); this.later('connect', 500 * 2 ** this.tries * (0.7 + Math.random() * 0.6), () => this.connect());
+    };
+    clearInterval(this.beat); this.beat = setInterval(() => { if (!alive()) return; if (Date.now() - this.heard > 70000) { ws.close(); if (ws.onclose) { const f = ws.onclose; ws.onclose = null; f({ code: 1006 }); } return; } if (Date.now() - this.heard > 25000 && ws.readyState === 1) ws.send(syncPack({ t: 'ping' })); this.prune(); }, 10000);
+  }
+  async receive(buf) {
+    const { h, body } = syncUnpack(buf);
+    if (h.t === 'u') {
+      const r = this.rec(h.doc), data = await this.crypto.open(body, h.doc); await this.calm(r);
+      Yjs.applyUpdate(r.doc, data, 'remote'); r.got = true; r.n++; if (h.seq > this.seq) this.seq = h.seq; this.touch(r);
+    } else if (h.t === 'ack') {
+      if (h.seq > this.seq) this.seq = h.seq; const s = this.inflight.get(h.n); this.inflight.delete(h.n); if (!s) return; const r = s.r; r.n++;
+      if (r.last === h.n && !r.pend.length) { r.dirty = false; this.touch(r); } if (r.n >= SYNC_SNAP) this.snapshot(r);
+    } else if (h.t === 'reset') { this.seq = 0; for (const r of this.recs.values()) r.dirty = true; }
+    else if (h.t === 'ready') {
+      this.ready = true; this.tries = 0; this.inflight = new Map(); const c = this.config(); if (c && c.claim) { delete c.claim; this.setConfig(c); }
+      this.say('busy'); await this.job(() => this.reconcile(true)); for (const r of this.recs.values()) if (r.dirty) this.push(r, syncState(r.doc));
+      await this.out; if (this.ready) this.say('live'); this.sendHere(true); this.later('backup', 5000, () => this.backup());
+    } else if (h.t === 'here') { const p = JSON.parse(new TextDecoder().decode(await this.crypto.open(body, 'here'))), fresh = !this.people.has(p.id); if (p.bye) this.people.delete(p.id); else this.people.set(p.id, { ...p, at: Date.now() }); if (fresh && !p.bye) this.sendHere(true); this.showCursors(); this.watchers.forEach((w) => w()); }
+    else if (h.t === 'error') console.error('Althas sync: storage says', h.text);
+  }
+  flush(r) { if (!r.pend.length) return; if (!this.ready) return; const u = r.pend.length === 1 ? r.pend[0] : Yjs.mergeUpdates(r.pend); r.pend = []; this.push(r, u); }
+  push(r, u) {
+    r.pend = r.pend.filter(() => false); const n = ++this.sentN; r.last = n; const ws = this.ws; this.inflight.set(n, { r });
+    this.out = (this.out || Promise.resolve()).then(async () => { const d = await this.crypto.seal(u, r.id); if (this.ws === ws && ws && ws.readyState === 1) ws.send(syncPack({ t: 'u', doc: r.id, n }, d)); }).catch((e) => console.error('Althas sync', e)); return this.out;
+  }
+  snapshot(r) { r.n = 0; const upto = this.seq, u = syncState(r.doc), ws = this.ws; this.out = this.out.then(async () => { const d = await this.crypto.seal(u, r.id); if (this.ws === ws && ws && ws.readyState === 1) ws.send(syncPack({ t: 'snap', doc: r.id, upto }, d)); }).catch(console.error); }
+  async web(path, method, body) { const r = await obsidian.requestUrl({ url: this.host + path, method: method || 'GET', body, contentType: body ? 'application/octet-stream' : undefined, headers: { Authorization: 'Bearer ' + this.crypto.token }, throw: false }); if (r.status !== 200) throw new Error('Storage answered ' + r.status); return r; }
+
+  // ---------- the vault ----------
+  async scanLocal() { // what changed on this computer while Obsidian was closed
+    for (const id of Object.keys(this.known)) { const v = this.files.get(id); if (!v || v.get('d')) continue; const f = this.file(this.known[id]); if (f && v.get('k') === 't' && this.known[id] === v.get('p')) await this.syncFile(id); }
+  }
+  createEntry(f, text, hash) {
+    const id = syncB64(crypto.getRandomValues(new Uint8Array(12))), v = new Yjs.Map(); this.known[id] = f.path;
+    if (text !== null) { const r = this.rec(id); r.doc.transact(() => { r.doc.getMap('m').set('v', 1); if (text) syncText(r.doc).insert(0, text); }, 'local'); this.based(r, syncState(r.doc)); if (this.ready) this.flush(r); }
+    this.meta.doc.transact(() => { v.set('p', f.path); v.set('k', text !== null ? 't' : 'b'); if (hash) { v.set('h', hash); v.set('s', f.stat.size); } this.files.set(id, v); }, 'local'); this.touch(this.meta); return id;
+  }
+  isText(f) { return f.extension === 'md' && f.stat.size < 600 * 1024; }
+  async reconcile(starting) {
+    if (!this.ready) return; const V = this.app.vault;
+    // two people made the same note at the same time: keep both
+    for (const id of this.twins.slice()) {
+      const v = this.files.get(id), p = v.get('p'), w = this.idOf(p), a = this.recs.get(id), b = this.recs.get(w); if (v.get('k') === 't' && !(a && a.got && b && b.got)) { this.later('reconcile', 2000, () => this.job(() => this.reconcile())); continue; }
+      const same = v.get('k') === 't' ? !syncText(a.doc).length || syncText(a.doc).toString() === syncText(b.doc).toString() : v.get('h') === this.files.get(w).get('h');
+      this.meta.doc.transact(() => { if (same) v.set('d', Date.now()); else v.set('p', p.replace(/(\.[^./]*)?$/, ' (' + id.slice(0, 4) + ')$1')); }, 'local'); if (this.known[id]) delete this.known[id];
+    }
+    const missing = []; if (starting) for (const id of Object.keys(this.known)) { const v = this.files.get(id); if (v && !v.get('d') && !this.file(this.known[id])) missing.push(id); }
+    if (missing.length && missing.length <= 3) this.meta.doc.transact(() => missing.forEach((id) => { this.files.get(id).set('d', Date.now()); delete this.known[id]; }), 'local');
+    else if (missing.length) { new Notice(missing.length + ' shared files were missing on this computer. They are being brought back, nothing was deleted for the others.', 12000); missing.forEach((id) => delete this.known[id]); }
+    // gone for everyone: into this vault's own trash
+    for (const [id, p] of Object.entries(this.known)) { const v = this.files.get(id); if (!v || !v.get('d')) continue; delete this.known[id]; const f = this.file(p); if (f && !this.idOf(p)) { try { if (v.get('k') === 't') await this.keep(p, await V.read(f), 'deleted'); await V.trash(f, false); } catch (e) { console.error(e); } } }
+    const ids = [...this.index.entries()].map((x) => x[1]); let i = 0; const soon = [];
+    for (const id of ids) {
+      if (!this.on) return; const v = this.files.get(id), p = v.get('p'), old = this.known[id]; i++;
+      if (!this.inside(p)) continue; // never write anywhere else
+      if (this.status !== 'live' && i % 10 === 0) this.say(this.status, i + ' / ' + ids.length);
+      if (old && old !== p && this.file(old) && !this.file(p)) { await this.folderFor(p); this.own.set(id, p); await V.rename(this.file(old), p).then(() => { this.known[id] = p; }, (e) => console.warn(e)); this.own.delete(id); this.touch(this.meta); }
+      if (v.get('k') === 't') await this.syncFile(id); else soon.push(id);
+    }
+    // files nobody has yet
+    for (const f of V.getFiles()) if (this.inside(f.path)) await this.addFile(f);
+    let k = 0; for (const id of soon) { if (!this.on) return; if (++k % 5 === 0 && this.status !== 'live') this.say(this.status, 'pictures ' + k + ' / ' + soon.length); try { await this.syncBinary(id); } catch (e) { console.error('Althas sync', this.files.get(id).get('p'), e); this.later('reconcile', 30000, () => this.job(() => this.reconcile())); } }
+  }
+  async folderFor(p) { const parts = p.split('/').slice(0, -1); for (let i = 1; i <= parts.length; i++) { const d = parts.slice(0, i).join('/'); if (!this.app.vault.getAbstractFileByPath(d)) await this.app.vault.createFolder(d).catch(() => {}); } }
+  async addFile(f) {
+    if (this.idAt(f.path) || this.idOf(f.path)) return; if (f.stat.size > SYNC_MAX) { if (!this.big.includes(f.path)) this.big.push(f.path); return; }
+    if (this.isText(f)) { const t = await this.app.vault.read(f); if (!this.idAt(f.path) && !this.idOf(f.path) && this.file(f.path)) this.createEntry(f, t); return; }
+    const h = await this.upload(f); if (h && !this.idOf(f.path)) { const id = this.createEntry(f, null, h); this.hashes[id] = { h, m: f.stat.mtime }; }
+  }
+  // Editors showing this note. Obsidian names the next note before its text has arrived, so only editors that finished loading count.
+  views(path) { const out = []; this.app.workspace.iterateAllLeaves((l) => { const v = l.view, cm = v && v.editor && v.editor.cm; if (!cm || !v.file || v.file.path !== path || !v.getMode) return; if (v.getMode() !== 'source') { if (this.bound) this.bound.delete(cm); return; } if (this.loaded.get(cm) === v.file) out.push(cm); }); return out; }
+  based(r, state, at) { r.base = state; r.baseAt = at || Date.now(); }
+  onDisk(r, data) { for (let i = r.ring.length - 1; i >= 0; i--) if (r.ring[i].text === data && Date.now() - r.ring[i].at < 20000) { /* an echo of our own writing, not news */ this.based(r, r.ring[i].state, r.ring[i].at); this.touch(r); return true; } return false; }
+  // Brings text from this computer in. `base` is what the note looked like when we last touched it, so other people's newer lines survive.
+  ingest(r, data) {
+    const now = syncText(r.doc).toString(); if (data === now) { this.based(r, syncState(r.doc)); this.touch(r); return; } if (this.onDisk(r, data)) return;
+    if (!r.base) return data; this.merge(r, data, 'disk'); return;
+  }
+  // `base` is always the state whose text is exactly what lies on the disk. New text from there is compared with it, never with a guess.
+  // Only when two writes came faster than we could read, the state in between is looked up: the one `data` keeps the most of.
+  nearest(r, data, since) {
+    let best = null; const cost = (t) => fastDiff(t, data).reduce((n, d) => n + (d[0] === -1 ? d[1].length * 1e6 : d[0] ? d[1].length : 0), 0);
+    if (r.base) { const d = new Yjs.Doc(); Yjs.applyUpdate(d, r.base); best = { state: r.base, c: cost(syncText(d).toString()) }; d.destroy(); }
+    for (let i = r.ring.length - 1; i >= 0 && r.ring[i].at >= since && !(best && !best.c); i--) { const c = cost(r.ring[i].text); if (!best || c < best.c) best = { state: r.ring[i].state, c }; } return best && best.state;
+  }
+  merge(r, data, origin) {
+    const from = new Yjs.Doc(); Yjs.applyUpdate(from, this.nearest(r, data, Math.max(r.baseAt || Date.now(), Date.now() - 20000))); const news = syncApplyDiff(from, data, 'x'); if (news) { this.mark(r); this.based(r, syncState(from)); this.recall(r, data, r.base); r.ext = Date.now(); Yjs.applyUpdate(r.doc, r.base, origin); this.mark(r); this.touch(r); } from.destroy(); return news;
+  }
+  // Looks at the file of an open note. True if somebody else (another plugin, another program) wrote to it.
+  fromDisk(r) {
+    r.look = (r.look || Promise.resolve()).then(async () => { const f = this.file(this.disk(r.id)); if (!f || !this.on) return false; const d = await this.app.vault.read(f); if (d === syncText(r.doc).toString()) { this.based(r, syncState(r.doc)); this.touch(r); return false; } if (this.onDisk(r, d) || !r.base) return false; return this.merge(r, d, 'disk'); }).catch((e) => { console.warn('Althas sync', e); return false; }); return r.look;
+  }
+  async syncFile(id) {
+    const v = this.files.get(id), r = this.recs.get(id), p = v && !v.get('d') && this.disk(id); if (!r || !r.got || !p || !this.inside(p)) return; const V = this.app.vault; let f = this.file(p);
+    if (!f) { if (this.known[id] === p && !this.ready) return; await this.folderFor(p); const t = syncText(r.doc).toString(); f = await V.create(p, t).catch(() => null); if (!f) return; this.based(r, syncState(r.doc)); this.known[id] = p; this.recall(r, t, r.base); this.touch(r); return; }
+    this.known[id] = p; const vs = this.views(p);
+    if (vs.length) { await this.fromDisk(r); vs.forEach((cm) => { if (!this.held.has(cm)) this.bind(cm, r); }); return; }
+    const d = await V.read(f); if (d === syncText(r.doc).toString()) { this.mark(r); const b = syncState(r.doc); if (!r.base || b.length !== r.base.length || b.some((x, i) => x !== r.base[i])) { this.based(r, b); this.touch(r); } else r.baseAt = Date.now(); return; }
+    let lost = null, state = null, wrote = ''; await V.process(f, (data) => { lost = this.ingest(r, data) || null; state = syncState(r.doc); return (wrote = syncText(r.doc).toString()); });
+    this.based(r, state); this.recall(r, wrote, state); this.touch(r); if (lost && lost.trim()) await this.keep(p, lost, 'before sync');
+  }
+  async hash(data) { return syncHex(await crypto.subtle.digest('SHA-256', data)); }
+  async upload(f) {
+    const data = await this.app.vault.readBinary(f), h = await this.hash(data), name = await this.crypto.name(h), parts = Math.max(1, Math.ceil(data.byteLength / SYNC_PART)); if (Number((await this.web('/f/' + name)).text) === parts) return h;
+    for (let i = 0; i < parts; i++) { const e = await this.crypto.seal(new Uint8Array(data.slice(i * SYNC_PART, (i + 1) * SYNC_PART)), name + i); await this.web('/f/' + name + '/' + i + '?of=' + parts, 'PUT', e.buffer); } return h;
+  }
+  async download(h) {
+    const name = await this.crypto.name(h), n = Number((await this.web('/f/' + name)).text); if (!n) throw new Error('Picture has not been uploaded yet'); const ps = [];
+    for (let i = 0; i < n; i++) ps.push(await this.crypto.open(new Uint8Array((await this.web('/f/' + name + '/' + i)).arrayBuffer), name + i)); const o = new Uint8Array(ps.reduce((a, x) => a + x.length, 0)); let k = 0; for (const x of ps) { o.set(x, k); k += x.length; }
+    if (await this.hash(o) !== h) throw new Error('Damaged download'); return o.buffer;
+  }
+  async syncBinary(id) {
+    const v = this.files.get(id); if (!v || v.get('d')) return; const p = this.disk(id), want = v.get('h'), V = this.app.vault, f = this.file(p), last = this.hashes[id];
+    const done = (file) => { this.hashes[id] = { h: want, m: file.stat.mtime }; this.known[id] = p; this.touch(this.meta); };
+    if (!f) { const d = await this.download(want); await this.folderFor(p); done(await V.createBinary(p, d)); return; }
+    if (last && last.h === want && last.m === f.stat.mtime) return; const data = await V.readBinary(f), h = await this.hash(data); if (h === want) { done(f); return; }
+    if (last && last.h === want) { const n = await this.upload(f); this.hashes[id] = { h: n, m: f.stat.mtime }; this.meta.doc.transact(() => { v.set('h', n); v.set('s', f.stat.size); }, 'local'); return; } // changed here
+    const d = await this.download(want); if (!last || last.h !== h) await this.keep(p, data, 'before sync'); await V.modifyBinary(f, d); done(this.file(p));
+  }
+
+  // ---------- open editors ----------
+  bind(cm, r) {
+    this.bound = this.bound || new WeakMap(); if (this.bound.get(cm) === r && cm.state.doc.toString() === syncText(r.doc).toString()) return;
+    if (this.bound.get(cm) !== r) { // the editor's text comes from the disk, plus what was typed in this moment. The disk itself stays `base`.
+      const t = cm.state.doc.toString(), now = syncText(r.doc).toString(), born = this.born.get(cm); this.bound.set(cm, r); this.mark(r);
+      if (t !== now && t !== born && !r.ring.some((x) => x.text === t)) {
+        const old = r.ring.slice().reverse().find((x) => x.text === born);
+        const state = old ? old.state : this.nearest(r, t, Date.now() - 20000);
+        if (state) { const from = new Yjs.Doc(); Yjs.applyUpdate(from, state); syncApplyDiff(from, t, 'x'); Yjs.applyUpdate(r.doc, syncState(from), cm); from.destroy(); } else if (t.trim()) { console.warn('Althas sync: kept a copy of', this.disk(r.id)); this.keep(this.disk(r.id), t, 'before sync'); }
+      }
+    }
+    this.paint(cm, r);
+  }
+  paint(cm, r) { const now = cm.state.doc.toString(), want = syncText(r.doc).toString(); this.mark(r); if (now === want) return; const ch = []; let i = 0; for (const [op, s] of fastDiff(now, want)) { if (op === 0) i += s.length; else if (op === -1) { ch.push({ from: i, to: i + s.length }); i += s.length; } else ch.push({ from: i, insert: s }); } cm.dispatch({ changes: ch, annotations: [this.remoteMark.of(true), this.cmState.Transaction.addToHistory.of(false)] }); }
+  mark(r) { const text = syncText(r.doc).toString(), l = r.ring[r.ring.length - 1]; if (l && l.text === text) { l.at = Date.now(); return; } this.recall(r, text, syncState(r.doc)); }
+  recall(r, text, state) { r.ring.push({ text, state, at: Date.now() }); if (r.ring.length > 120) r.ring.shift(); }
+  viewOf(cm) { let hit = null; this.app.workspace.iterateAllLeaves((l) => { const v = l.view; if (!hit && v && v.editor && v.editor.cm === cm && v.file && v.getMode) hit = v; }); return hit; }
+  whose(cm) { const v = this.viewOf(cm); return v && v.getMode() === 'source' && this.loaded.get(cm) === v.file ? v.file.path : null; }
+  typed(cm, loaded) { // called for every change in any editor; `loaded` = Obsidian put in what another plugin wrote to the file
+    if (!this.on || !this.index) return; const p = this.whose(cm); if (!p || !this.inside(p)) return; const id = this.idAt(p), r = id && this.recs.get(id); if (!r || !r.got) return; if (loaded && !(this.bound && this.bound.get(cm) === r)) this.born.set(cm, cm.state.doc.toString());
+    if (this.held.has(cm)) return;
+    if (this.bound && this.bound.get(cm) === r && loaded) {
+      const put = cm.state.doc.toString(); this.held.add(cm); // wait a moment until we know what is really in the file
+      this.fromDisk(r).then((ext) => {
+        this.held.delete(cm); if (!this.on || this.bound.get(cm) !== r) return; const text = cm.state.doc.toString(), late = r.ext && Date.now() - r.ext < 2000;
+        if (ext || late) { if (text !== put && syncCarry(r.doc, put, text, cm)) this.mark(r); } else if (syncApplyDiff(r.doc, text, cm)) this.mark(r); // properties edited by hand arrive like this
+        this.paint(cm, r);
+      }); return;
+    }
+    if (this.bound && this.bound.get(cm) === r) { if (syncApplyDiff(r.doc, cm.state.doc.toString(), cm)) this.mark(r); } else this.later('bind' + id, 50, () => this.job(() => this.syncFile(id)));
+  }
+  changed(r, origin) { // the text moved: show it in open editors, write it to the file otherwise
+    const v = this.files && this.files.get(r.id); if (!v || v.get('d')) return; const p = this.disk(r.id), vs = this.views(p).filter((cm) => this.bound && this.bound.get(cm) === r);
+    for (const cm of vs) if (cm !== origin && !this.held.has(cm)) { try { this.paint(cm, r); } catch (e) { console.error('Althas sync', e); this.later('bind' + r.id, 200, () => this.job(() => this.syncFile(r.id))); } }
+    if (!vs.length || origin === 'remote') this.later('file' + r.id, vs.length ? 3000 : 250, () => this.job(() => this.syncFile(r.id)));
+  }
+  async calm(r) { const v = r.id !== 'meta' && this.files && this.files.get(r.id); if (!v) return; for (let i = 0; i < 40 && this.views(this.disk(r.id)).some((cm) => cm.composing); i++) await syncWait(120); } // do not disturb someone in the middle of an accent
+
+  // ---------- who is here ----------
+  sendHere(now) {
+    this.later('here', now ? 30 : 500, async () => {
+      if (!this.ready) return; const m = { id: this.me, name: this.plugin.settings.userName || 'Someone', color: SYNC_COLORS[[...(this.plugin.settings.userName || this.me)].reduce((a, c) => a + c.charCodeAt(0), 0) % SYNC_COLORS.length] };
+      const f = this.app.workspace.getActiveFile(); if (f && this.inside(f.path)) { const id = this.idAt(f.path), r = this.recs.get(id), cm = this.views(f.path)[0]; m.doc = id; if (cm && r && this.bound && this.bound.get(cm) === r) { const t = syncText(r.doc), s = cm.state.selection.main, rel = (i) => syncB64(Yjs.encodeRelativePosition(Yjs.createRelativePositionFromTypeIndex(t, Math.min(i, t.length)))); m.a = rel(s.anchor); m.h = rel(s.head); } }
+      try { const ws = this.ws, d = await this.crypto.seal(new TextEncoder().encode(JSON.stringify(m)), 'here'); if (ws && ws.readyState === 1) ws.send(syncPack({ t: 'here' }, d)); } catch (e) { /* offline */ }
+    });
+  }
+  prune() { let gone = false; for (const [k, p] of this.people) if (Date.now() - p.at > 100000) { this.people.delete(k); gone = true; } if (gone) { this.showCursors(); this.watchers.forEach((w) => w()); } if (Date.now() - (this.saidHere || 0) > 45000) { this.saidHere = Date.now(); this.sendHere(true); } }
+  showCursors() {
+    if (!this.setCursors || !this.on) return; this.app.workspace.iterateAllLeaves((l) => {
+      const cm = l.view && l.view.editor && l.view.editor.cm, r = cm && this.bound && this.bound.get(cm); if (!r || !l.view.file) return;
+      const list = []; for (const p of this.people.values()) if (p.doc === r.id && p.h && this.idAt(l.view.file.path) === r.id) { const at = (x) => { const a = Yjs.createAbsolutePositionFromRelativePosition(Yjs.decodeRelativePosition(syncUnb64(x)), r.doc); return a ? Math.min(a.index, cm.state.doc.length) : null; }; const h = at(p.h), a = at(p.a); if (h !== null && a !== null) list.push({ h, a, name: p.name, color: p.color }); }
+      try { cm.dispatch({ effects: this.setCursors.of(list) }); } catch (e) { /* closing */ }
+    });
+  }
+  editorParts() {
+    let S, W; try { S = require('@codemirror/state'); W = require('@codemirror/view'); } catch (e) { return null; } const me = this; this.cmState = S; this.remoteMark = S.Annotation.define(); this.setCursors = S.StateEffect.define();
+    class Flag extends W.WidgetType { constructor(n, c) { super(); this.n = n; this.c = c; } eq(o) { return o.n === this.n && o.c === this.c; } toDOM() { const s = document.createElement('span'); s.className = 'alx-cursor'; s.style.setProperty('--who', this.c); const l = document.createElement('span'); l.className = 'alx-name'; l.textContent = this.n; s.append(l); return s; } ignoreEvent() { return true; } }
+    const field = S.StateField.define({
+      create: () => W.Decoration.none,
+      update(d, tr) {
+        d = d.map(tr.changes);
+        for (const e of tr.effects) if (e.is(me.setCursors)) {
+          const rs = []; for (const p of e.value) { const a = Math.min(p.a, p.h), b = Math.max(p.a, p.h); if (b > a) rs.push(W.Decoration.mark({ class: 'alx-select', attributes: { style: '--who:' + p.color } }).range(a, b)); rs.push(W.Decoration.widget({ widget: new Flag(p.name, p.color), side: 1 }).range(p.h)); }
+          d = W.Decoration.set(rs, true);
+        }
+        return d;
+      },
+      provide: (f) => W.EditorView.decorations.from(f),
+    });
+    const fresh = W.ViewPlugin.fromClass(class { constructor(view) { me.fresh(view); setTimeout(() => me.opened(view), 0); } update(u) { if (u.docChanged && !u.transactions.some((t) => t.annotation(me.remoteMark))) me.typed(u.view, u.transactions.some((t) => t.isUserEvent('set'))); if (u.selectionSet || u.docChanged) { if (me.on && me.ready && me.bound && me.bound.get(u.view)) me.sendHere(); } } });
+    return [field, fresh];
+  }
+  fresh(cm) { const v = this.viewOf(cm); if (this.bound) this.bound.delete(cm); this.born.set(cm, cm.state.doc.toString()); if (v) this.loaded.set(cm, v.file); else this.loaded.delete(cm); } // runs at the moment the text is put in
+  opened(cm) { if (!this.loaded.get(cm)) this.fresh(cm); if (!this.on || !this.index) return; const p = this.whose(cm); if (!p || !this.inside(p)) return; const id = this.idAt(p); if (id) this.job(() => this.syncFile(id)).then(() => this.showCursors()); }
+
+  // ---------- safety copies, only on this computer ----------
+  get safe() { return this.app.vault.configDir + '/althas-backup'; }
+  async mk(dir) { const A = this.app.vault.adapter; let d = ''; for (const s of dir.split('/')) { d += (d ? '/' : '') + s; if (!(await A.exists(d))) await A.mkdir(d).catch(() => {}); } }
+  async keep(path, data, why) { const d = new Date(), stamp = d.toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '-'), to = `${this.safe}/${why}/${stamp} ${path.split('/').pop()}`; await this.mk(this.safe + '/' + why); const A = this.app.vault.adapter; if (typeof data === 'string') await A.write(to, data); else await A.writeBinary(to, data); }
+  async backup() {
+    const A = this.app.vault.adapter, day = new Date().toISOString().slice(0, 10), dir = this.safe + '/days/' + day; if (await A.exists(dir)) return;
+    for (const f of this.app.vault.getFiles()) if (this.inside(f.path) && ['md', 'canvas', 'base'].includes(f.extension)) { const to = dir + '/' + f.path; await this.mk(to.split('/').slice(0, -1).join('/')); await A.write(to, await this.app.vault.read(f)); }
+    const days = (await A.list(this.safe + '/days')).folders.sort(); for (const old of days.slice(0, -7)) await A.rmdir(old, true).catch(() => {});
+  }
+
+  // ---------- events ----------
+  install() {
+    const p = this.plugin, V = this.app.vault; this.me = syncB64(crypto.getRandomValues(new Uint8Array(9)));
+    const ext = this.editorParts(); if (ext) p.registerEditorExtension(ext); else return;
+    const act = (f) => this.on && this.index && f instanceof TFile && this.inside(f.path);
+    p.registerEvent(V.on('create', (f) => { if (act(f)) this.later('new' + f.path, 300, () => this.job(async () => { const g = this.file(f.path); if (!g || !this.ready) return; const id = this.idAt(g.path); if (!id) await this.addFile(g); else if (this.files.get(id).get('k') === 't') await this.syncFile(id); else await this.syncBinary(id); })); }));
+    p.registerEvent(V.on('modify', (f) => { if (!act(f)) return; const id = this.idAt(f.path); if (!id) { if (this.ready) this.later('new' + f.path, 300, () => this.job(() => (this.file(f.path) ? this.addFile(f) : null))); return; } if (this.files.get(id).get('k') === 't') { const x = this.recs.get(id); if (x && this.views(f.path).some((cm) => this.bound && this.bound.get(cm) === x)) this.fromDisk(x); else this.later('mod' + id, 60, () => this.job(() => this.syncFile(id))); } else if (this.ready) this.later('mod' + id, 800, () => this.job(() => this.syncBinary(id))); }));
+    p.registerEvent(V.on('rename', (f, old) => {
+      if (!this.on || !this.index) return; const pre = old + '/', list = f instanceof TFile ? [[Object.keys(this.known).find((id) => this.known[id] === old) || this.idOf(old), f.path]] : Object.keys(this.known).filter((id) => this.known[id].startsWith(pre)).map((id) => [id, f.path + '/' + this.known[id].slice(pre.length)]);
+      this.meta.doc.transact(() => { for (const [id, to] of list) { const v = id && this.files.get(id); if (!v || v.get('d')) continue; if (v.get('p') === to || this.own.get(id) === to) { this.known[id] = to; continue; } if (this.inside(to)) { this.files.get(id).set('p', to); this.known[id] = to; } else { delete this.known[id]; this.files.get(id).set('d', Date.now()); } } }, 'local');
+      if (act(f) && !this.idAt(f.path)) this.later('new' + f.path, 300, () => this.job(() => (this.ready && this.file(f.path) ? this.addFile(this.file(f.path)) : null)));
+    }));
+    p.registerEvent(V.on('delete', (f) => { if (!act(f)) return; const id = this.idAt(f.path); if (id && this.known[id] && this.ready) this.later('del' + id, 400, () => { if (this.file(f.path)) return; delete this.known[id]; this.meta.doc.transact(() => this.files.get(id).set('d', Date.now()), 'local'); }); }));
+    p.registerEvent(this.app.workspace.on('file-open', () => { if (this.online) this.sendHere(); }));
+    p.registerEvent(this.app.workspace.on('layout-change', () => { if (this.on && this.index) this.later('layout', 400, () => { const f = this.app.workspace.getActiveFile(), id = f && this.inside(f.path) && this.idAt(f.path); if (id && this.files.get(id).get('k') === 't') this.job(() => this.syncFile(id)); }); }));
+    p.registerEvent(this.app.workspace.on('quit', (t) => { if (this.on && t && t.addPromise) t.addPromise(this.stop()); }));
+    p.registerDomEvent(window, 'online', () => { if (this.on && !this.ws) this.later('connect', 200, () => this.connect()); });
+    p.register(() => { this.stop(); });
+    if (p.registerObsidianProtocolHandler) p.registerObsidianProtocolHandler('althas-join', (q) => new SyncModal(this, q.i || '').open());
+    p.addCommand({ id: 'sync', name: 'Sync with the party …', callback: () => new SyncModal(this).open() });
+    const bar = p.addStatusBarItem(); bar.addClass('alx-bar', 'mod-clickable'); bar.onclick = () => new SyncModal(this).open();
+    const LOOK = { live: ['cloud', 'Synced'], busy: ['refresh-cw', 'Syncing'], connecting: ['refresh-cw', 'Connecting'], offline: ['cloud-off', 'Offline, your notes are kept'], stopped: ['cloud-alert', 'Sync stopped'] };
+    const draw = () => { const l = LOOK[this.status] || (this.c.sharedRoot() === null ? ['users', 'Join the party'] : null); bar.toggle(!!l); if (!l) return; bar.empty(); setIco(bar.createSpan({ cls: 'alx-ico' }), l[0]); const who = [...new Set([...this.people.values()].map((x) => x.name))]; bar.createSpan({ text: this.status === 'live' ? (who.length ? 'Synced with ' + who.join(', ') : l[1]) : l[1] + (this.status === 'busy' && this.detail ? ' ' + this.detail : '') }); bar.setAttribute('aria-label', this.detail || l[1]); };
+    this.watchers.add(draw); this.app.workspace.onLayoutReady(() => { draw(); });
+    this.app.workspace.onLayoutReady(() => setTimeout(async () => { if (!this.config()) { const c = await this.remember(); if (c) this.app.saveLocalStorage('althas-sync', c); } this.start(); }, 300));
+  }
+  invite() { const c = this.config(); return c ? c.host + '#' + c.secret : ''; }
+  async check(host) { const r = await obsidian.requestUrl({ url: host + '/status', throw: false }); let j = null; try { j = r.json; } catch (e) { /* not ours */ } if (!j || !j.althas) throw new Error('No Althas storage answers at this address.'); return j; }
+  async create(address, folder) { const host = address.trim().replace(/^(?!https?:)/, 'https://').replace(/[/#].*$/, (m) => (m.startsWith('//') ? m : '')).replace(/\/+$/, ''); const s = await this.check(host); if (s.taken) throw new Error('This storage already belongs to a party. Paste the invite instead.'); await this.stop(); await this.setConfig({ host, secret: syncB64(crypto.getRandomValues(new Uint8Array(32))), claim: true, folder: folder || undefined }); await this.start(); }
+  async join(text, folder) { const i = parseInvite(text); if (!i) throw new Error('This is not a complete invite. Copy the whole line.'); await this.check(i.host); await this.stop(); await this.setConfig({ ...i, folder: folder || undefined }); await this.start(); }
+  async leave() { await this.stop(); await this.setConfig(null); }
+}
+
+class SyncModal extends Modal {
+  constructor(sync, invite) { super(sync.app); this.s = sync; this.given = invite || ''; }
+  onOpen() { this.modalEl.addClass('alx-modal'); this.w = () => this.draw(); this.s.watchers.add(this.w); this.draw(); }
+  onClose() { this.s.watchers.delete(this.w); }
+  draw() {
+    const s = this.s, on = !!s.config(), c = this.contentEl, sig = on ? s.status + s.detail + [...s.people.values()].map((p) => p.name).join() : 'new'; if (sig === this.sig) return; this.sig = sig; c.empty(); this.titleEl.setText('Sync with the party');
+    if (!on) {
+      c.createEl('p', { text: 'Only the shared folder is synced, live and encrypted. Your private folder never leaves this computer.' }); let v = this.given;
+      const err = createDiv({ cls: 'alx-err' }), run = (b, f) => async () => { err.setText(''); b.setDisabled(true); try { await f(); } catch (e) { err.setText(e.message || String(e)); } b.setDisabled(false); };
+      new Setting(c).setName('Join').setDesc('Paste the invite you got.').addText((t) => { t.setPlaceholder('https://…#…').setValue(v).onChange((x) => { v = x; }); }).addButton((b) => b.setButtonText('Join').setCta().onClick(run(b, () => s.join(v))));
+      let a = ''; const d = c.createEl('details'); d.createEl('summary', { text: 'I am setting it up for the party' }); new Setting(d).setName('Address of the storage').setDesc('For example althas-sync.name.workers.dev').addText((t) => t.onChange((x) => { a = x; })).addButton((b) => b.setButtonText('Start').onClick(run(b, () => s.create(a)))); c.append(err); return;
+    }
+    const names = [...new Set([...s.people.values()].map((p) => p.name))]; const T = { live: 'Everything is synced', busy: 'Syncing', connecting: 'Connecting', offline: 'Offline. Your notes are kept and sent later', stopped: 'Sync stopped', off: 'Off' };
+    c.createEl('p', { cls: 'alx-state is-' + s.status, text: T[s.status] + (s.status === 'busy' && s.detail ? ': ' + s.detail : '') }); if (s.status === 'stopped') c.createEl('p', { cls: 'alx-err', text: s.detail }); c.createEl('p', { cls: 'alx-soft', text: names.length ? 'Here right now: ' + names.join(', ') : 'Nobody else is here right now.' });
+    if (s.big.length) c.createEl('p', { cls: 'alx-soft', text: 'Too big to sync (over 25 MB): ' + s.big.map((x) => x.split('/').pop()).join(', ') });
+    new Setting(c).setName('Invite').setDesc('Send it only to your party. Whoever has it can read and change the shared folder.').addButton((b) => b.setButtonText('Copy invite').setCta().onClick(async () => { await navigator.clipboard.writeText(s.invite()); new Notice('Invite copied.'); }));
+    if (s.status === 'stopped') new Setting(c).setName('Try again').addButton((b) => b.setButtonText('Connect').onClick(async () => { await s.stop(); await s.start(); }));
+    new Setting(c).setName('Safety copies').setDesc('The last 7 days and everything that was replaced or deleted, only on this computer: ' + s.safe);
+    new Setting(c).setName('Stop syncing here').setDesc('Your files stay where they are.').addButton((b) => b.setButtonText('Stop').onClick(async () => { await s.leave(); this.sig = ''; this.draw(); }));
+  }
+}
