@@ -1647,6 +1647,8 @@ class Companion {
       const type = this.headerType(f, fm);
       const title = type ? this.titleOf(f) : '';
       const sig = type ? JSON.stringify(fm) + f.path + title : '';
+      // the only "# Heading" is already the big title: hide that line (class on the view, because the editor redraws its lines)
+      v.containerEl.toggleClass('alt-h1-shown', !!type && this.hasTitleHeading(f));
       v.containerEl.toggleClass('alt-headed', !!type);
       if (type) v.containerEl.setAttr('data-alt-type', type); else v.containerEl.removeAttribute('data-alt-type');
       // the header shows the name, so the note's own "# Name" heading is hidden (it comes back while you edit that line)
@@ -1701,9 +1703,9 @@ class Companion {
     return inside(this.sharedRoot()) || inside(this.privateRoot()) ? 'note' : null;
   }
   // a note with exactly one "# Heading" at its top uses that as its title, otherwise the file name
+  hasTitleHeading(f) { const hs = (this.app.metadataCache.getFileCache(f) || {}).headings || []; return hs.length > 0 && hs[0].level === 1 && hs.filter((x) => x.level === 1).length === 1; }
   titleOf(f) {
-    const hs = ((this.app.metadataCache.getFileCache(f) || {}).headings || []); const h1 = hs.filter((x) => x.level === 1);
-    return h1.length === 1 && hs[0] === h1[0] ? h1[0].heading.replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/[*_`]/g, '') : f.basename;
+    return this.hasTitleHeading(f) ? this.app.metadataCache.getFileCache(f).headings[0].heading.replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/[*_`]/g, '') : f.basename;
   }
   art(name) { const x = this.app.metadataCache.getFirstLinkpathDest(name + ' Banner.jpg', ''); return x ? this.app.vault.getResourcePath(x) : null; }
   bannerFor(f, fm, type) {

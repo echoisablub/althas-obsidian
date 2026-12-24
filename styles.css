@@ -374,3 +374,7 @@ body:not(.alt-show-props) .workspace-leaf-content[data-type="markdown"] .metadat
 .alt-type-secret, .alt-type-secrets { --alt-acc: var(--ctp-red, 243, 139, 168); }
 .alt-type-item, .alt-type-moodboard, .alt-type-pc-private, .alt-type-pc-story { --alt-acc: var(--ctp-pink, 245, 194, 231); }
 @container (max-width: 540px) { .has-banner .alt-icon { display: none; } .has-banner > .alt-main { align-items: flex-start; } }
+.alt-h1-shown .markdown-preview-sizer > div:has(> h1) { display: none; }
+.alt-h1-shown .cm-content > .HyperMD-header-1:not(.cm-active), .alt-h1-shown .cm-content > .HyperMD-header-1:not(.cm-active) * { font-size: 0 !important; line-height: 0 !important; }
+.alt-h1-shown .cm-content > .HyperMD-header-1:not(.cm-active) { height: 0; min-height: 0; padding: 0 !important; margin: 0 !important; overflow: hidden; }
+.has-banner > .alt-props-btn { right: 64px; top: 14px; }
