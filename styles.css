@@ -459,3 +459,18 @@ button.alf-seal { position: absolute; z-index: 5; left: 50%; top: 60%; width: 92
 .alf-rel-info { position: absolute; left: 14px; top: 14px; width: 218px; max-height: calc(100% - 28px); overflow: auto; padding: 13px 15px; border-radius: 15px; background: color-mix(in srgb, var(--background-primary) 93%, transparent); box-shadow: 0 8px 26px rgba(0, 0, 0, .35); opacity: 0; pointer-events: none; transition: opacity .15s; } .alf-rel-info.is-on { opacity: 1; pointer-events: auto; } .alf-ri-n { font-weight: 800; font-size: 1.12em; } .alf-ri-s { font-size: .84em; color: var(--text-muted); margin-bottom: 7px; } .alf-ri-r { display: grid; grid-template-columns: 9px 1fr; column-gap: 8px; align-items: center; font-size: .88em; margin-top: 5px; } .alf-ri-r i { width: 9px; height: 9px; border-radius: 50%; } .alf-ri-r small { grid-column: 2; color: var(--text-muted); line-height: 1.15; } .alf-rel-info button { margin-top: 11px; width: 100%; }
 @media (max-width: 600px) { .alf-rel-info { position: static; width: auto; opacity: 1; display: none; } .alf-rel-info.is-on { display: block; } }
 @media (prefers-reduced-motion: reduce) { .alf-slide-bg { animation: none; } }
+
+/* flatter pictures: the content comes first */
+.has-banner > .alt-banner { height: auto; min-height: clamp(140px, 21cqi, 225px); align-self: stretch; background-position: center 38%; }
+.has-banner > .alt-main { padding-top: 14px; padding-bottom: 12px; }
+.has-banner .alt-title { font-size: clamp(1.5em, 3.8cqi, 2.3em); }
+.has-banner .alt-avatar { width: clamp(70px, 12cqi, 104px); height: clamp(70px, 12cqi, 104px); } .has-banner .alt-avatar.alt-initials { font-size: 30px; }
+.alt-header:is(.alt-type-index, .alt-type-courier, .alt-type-market, .alt-type-map, .alt-type-readme, .alt-type-setup, .alt-type-tool, .alt-type-credits, .alt-type-reputation) > .alt-banner { min-height: clamp(96px, 11cqi, 135px); }
+.alt-header:is(.alt-type-index, .alt-type-courier, .alt-type-market, .alt-type-map, .alt-type-readme, .alt-type-setup, .alt-type-tool, .alt-type-credits, .alt-type-reputation) .alt-icon { width: 44px; height: 44px; border-radius: 13px; }
+.alt-header.has-banner { margin-bottom: 1em; }
+.alt-hero { height: clamp(170px, 21vw, 255px); }
+.alt-h1-shown .cm-editor:not(.cm-focused) .cm-content > .HyperMD-header-1.cm-active, .alt-h1-shown .cm-editor:not(.cm-focused) .cm-content > .HyperMD-header-1.cm-active * { font-size: 0 !important; line-height: 0 !important; }
+.alt-h1-shown .cm-editor:not(.cm-focused) .cm-content > .HyperMD-header-1.cm-active { height: 0; min-height: 0; padding: 0 !important; margin: 0 !important; overflow: hidden; }
+.alf-rel-wrap { container-type: inline-size; } .alf-rel-svg { max-height: 78vh; }
+.alf-rel-bar { position: absolute; z-index: 2; right: 14px; top: 14px; margin: 0; flex-direction: column; gap: 2px; } button.alf-rel-f { background: transparent; justify-content: flex-start; padding: 3px 9px; } button.alf-rel-f:hover { background: var(--background-modifier-hover); }
+@container (max-width: 760px) { .alf-rel-bar { position: static; flex-direction: row; padding: 10px 10px 0; } }

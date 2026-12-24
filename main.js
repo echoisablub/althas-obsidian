@@ -1696,6 +1696,7 @@ class Companion {
       // the only "# Heading" is already the big title: hide that line (class on the view, because the editor redraws its lines)
       v.containerEl.toggleClass('alt-sealed', type === 'letter' && fm.sealed === true); v.containerEl.toggleClass('alt-letter', type === 'letter' && fm.sealed !== true);
       v.containerEl.toggleClass('alt-h1-shown', !!type && this.hasTitleHeading(f));
+      if (type) try { this.leaveTitle(v, f); } catch (e) { console.error(e); }
       v.containerEl.toggleClass('alt-headed', !!type);
       if (type) v.containerEl.setAttr('data-alt-type', type); else v.containerEl.removeAttribute('data-alt-type');
       // the header shows the name, so the note's own "# Name" heading is hidden (it comes back while you edit that line)
@@ -1750,6 +1751,13 @@ class Companion {
     return inside(this.sharedRoot()) || inside(this.privateRoot()) ? 'note' : null;
   }
   // a note with exactly one "# Heading" at its top uses that as its title, otherwise the file name
+  // a freshly opened note has its cursor on the (hidden) title line, which would make that line visible again: start below it
+  leaveTitle(v, f) {
+    const cm = v.editor && v.editor.cm; if (!cm || !cm.state || v._altCursor === f.path) return; v._altCursor = f.path;
+    if (!this.hasTitleHeading(f)) return; const doc = cm.state.doc, h = this.app.metadataCache.getFileCache(f).headings[0], sel = cm.state.selection.main;
+    let n = h.position.start.line + 1; if (n > doc.lines || !sel.empty || doc.lineAt(sel.head).number > n) return;
+    n++; while (n < doc.lines && !doc.line(n).text.trim()) n++; if (n <= doc.lines) cm.dispatch({ selection: { anchor: doc.line(n).from } });
+  }
   hasTitleHeading(f) { const hs = (this.app.metadataCache.getFileCache(f) || {}).headings || []; return hs.length > 0 && hs[0].level === 1 && hs.filter((x) => x.level === 1).length === 1; }
   titleOf(f) {
     return this.hasTitleHeading(f) ? this.app.metadataCache.getFileCache(f).headings[0].heading.replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/[*_`]/g, '') : f.basename;
@@ -2686,11 +2694,11 @@ class Features {
     const cfg = this.conf(source), box = h('div', 'alf-rel', el), off = new Set(); let pinned = null, sig = '';
     const draw = (force) => {
       const N = this.nations(), P = this.sharedOf('pc'), all = this.sharedOf('npc'); const s = JSON.stringify([...N, ...P, ...all].map((f) => [f.path, this.c.fm(f)])); if (s === sig && !force) return; sig = s; box.innerHTML = '';
-      const bar = h('div', 'alf-rel-bar', box); for (const [k, l, c] of RELS) { const b = h('button', 'alf-rel-f' + (off.has(k) ? ' is-off' : ''), bar); h('i', '', b).style.background = c; h('span', '', b, l); b.title = 'Show / hide'; b.onclick = () => { off.has(k) ? off.delete(k) : off.add(k); draw(true); }; }
-      const wrap = h('div', 'alf-rel-wrap', box), VW = 1200, VH = 960, svg = el_('svg', { viewBox: `0 0 ${VW} ${VH}`, class: 'alf-rel-svg' }, wrap), info = h('div', 'alf-rel-info', wrap);
-      const defs = el_('defs', {}, svg), gE = el_('g', {}, svg), gN = el_('g', {}, svg), pos = {}, meta = {}, edges = [], cx = VW / 2, cy = 480, R = 300; const uidp = 'r' + Math.random().toString(36).slice(2, 7);
+      const wrap = h('div', 'alf-rel-wrap', box), bar = h('div', 'alf-rel-bar', wrap); for (const [k, l, c] of RELS) { const b = h('button', 'alf-rel-f' + (off.has(k) ? ' is-off' : ''), bar); h('i', '', b).style.background = c; h('span', '', b, l); b.title = 'Show / hide'; b.onclick = () => { off.has(k) ? off.delete(k) : off.add(k); draw(true); }; }
+      const VW = 1500, VH = 900, svg = el_('svg', { viewBox: `0 0 ${VW} ${VH}`, class: 'alf-rel-svg' }, wrap), info = h('div', 'alf-rel-info', wrap);
+      const defs = el_('defs', {}, svg), gE = el_('g', {}, svg), gN = el_('g', {}, svg), pos = {}, meta = {}, edges = [], cx = VW / 2, cy = 430, R = 262; const uidp = 'r' + Math.random().toString(36).slice(2, 7);
       const order = ['Polaris', 'Hilltop', 'Armada', 'Jesthaen', 'Voldaen'], ns = N.slice().sort((a, b) => (order.indexOf(a.basename) + 99) % 99 - (order.indexOf(b.basename) + 99) % 99);
-      ns.forEach((f, i) => { const a = -Math.PI / 2 + (i / ns.length) * Math.PI * 2; pos[f.basename] = { x: cx + Math.cos(a) * R * 1.12, y: cy + Math.sin(a) * R, r: 62, a }; });
+      ns.forEach((f, i) => { const a = -Math.PI / 2 + (i / ns.length) * Math.PI * 2; pos[f.basename] = { x: cx + Math.cos(a) * R * 1.62, y: cy + Math.sin(a) * R, r: 62, a }; });
       const node = (name, p, o) => {
         const g = el_('g', { class: 'alf-node ' + (o.cls || ''), transform: `translate(${p.x},${p.y})` }, gN); meta[name] = Object.assign({ g }, o);
         const id = uidp + slug(name); const cp = el_('clipPath', { id }, defs); el_('circle', { r: p.r - 3 }, cp); el_('circle', { r: p.r, class: 'alf-ring', style: `stroke:${o.color}` }, g);
@@ -2702,7 +2710,9 @@ class Features {
       const free = cfg.lines.filter(([k]) => k === 'person').map(([, v]) => v.split('|').map((x) => x.trim()));
       const groups = {}; all.forEach((f) => { const n = this.nationOf(f, this.c.fm(f)) || ''; (groups[n] = groups[n] || []).push(f); });
       for (const n in groups) { const G = groups[n], q = pos[n]; if (!q) continue; G.slice(0, 9).forEach((f, i) => { const ring = Math.floor(i / 5), k = Math.min(5, G.length - ring * 5), a = q.a + (n === 'Polaris' ? ((i % 5) % 2 ? 1 : -1) * (0.95 + Math.floor((i % 5) / 2) * 0.55) : ((i % 5) - (k - 1) / 2) * 0.78), d = 168 + ring * 82; pos[f.basename] = { x: Math.max(70, Math.min(VW - 70, q.x + Math.cos(a) * d)), y: Math.max(40, Math.min(VH - 58, q.y + Math.sin(a) * d)), r: 28 }; }); }
-      const loose = [...(groups[''] || []).map((f) => f.basename), ...free.map((x) => x[0])]; loose.slice(0, 8).forEach((n, i) => { pos[n] = { x: cx + (i - (Math.min(8, loose.length) - 1) / 2) * 120, y: cy + 128, r: 26 }; });
+      const loose = [...(groups[''] || []).map((f) => f.basename), ...free.map((x) => x[0])]; loose.slice(0, 8).forEach((n, i) => { pos[n] = { x: cx + (i - (Math.min(8, loose.length) - 1) / 2) * 130, y: cy + 152, r: 26 }; });
+      // crop to what is really there
+      { const V = Object.values(pos); if (V.length) { const x0 = Math.min(...V.map((p) => p.x - p.r - 62)), x1 = Math.max(...V.map((p) => p.x + p.r + 62)), y0 = Math.min(...V.map((p) => p.y - p.r)) - 24, y1 = Math.max(...V.map((p) => p.y + p.r + (p.r > 50 ? 52 : 46))) + 8; svg.setAttribute('viewBox', `${x0} ${y0} ${x1 - x0} ${y1 - y0}`); } }
       const edge = (a, b, color, dash, label, kind) => { const p = pos[a], q = pos[b]; if (!p || !q) return; const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2, big = p.r > 50 && q.r > 50; let vx = mx - cx, vy = my - cy; const vl = Math.hypot(vx, vy) || 1; const k = big ? 46 : 0; const path = el_('path', { d: `M${p.x},${p.y}Q${mx + (vx / vl) * k * 2},${my + (vy / vl) * k * 2} ${q.x},${q.y}`, class: 'alf-edge' + (big ? ' is-big' : ''), style: `stroke:${color}`, 'stroke-dasharray': dash || 'none' }, gE); const t = label ? el_('text', { class: 'alf-el', x: mx + (vx / vl) * k, y: my + (vy / vl) * k - 5 }, gE) : null; if (t) t.textContent = label; edges.push({ a, b, path, t, label, kind, color }); };
       const pairs = new Map(); RELS.forEach(([k, l, c, d], lvl) => ns.forEach((f) => this.linkNames((this.c.fm(f) || {})[k]).forEach((o) => { const key = [f.basename, o].sort().join('|'); if (!pairs.has(key) || pairs.get(key).lvl < lvl) pairs.set(key, { a: f.basename, b: o, k, l, c, d, lvl }); })));
       for (const e of pairs.values()) if (!off.has(e.k)) edge(e.a, e.b, e.c, e.d, '', e.l);

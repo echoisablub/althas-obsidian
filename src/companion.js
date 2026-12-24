@@ -153,6 +153,7 @@ class Companion {
       // the only "# Heading" is already the big title: hide that line (class on the view, because the editor redraws its lines)
       v.containerEl.toggleClass('alt-sealed', type === 'letter' && fm.sealed === true); v.containerEl.toggleClass('alt-letter', type === 'letter' && fm.sealed !== true);
       v.containerEl.toggleClass('alt-h1-shown', !!type && this.hasTitleHeading(f));
+      if (type) try { this.leaveTitle(v, f); } catch (e) { console.error(e); }
       v.containerEl.toggleClass('alt-headed', !!type);
       if (type) v.containerEl.setAttr('data-alt-type', type); else v.containerEl.removeAttribute('data-alt-type');
       // the header shows the name, so the note's own "# Name" heading is hidden (it comes back while you edit that line)
@@ -207,6 +208,13 @@ class Companion {
     return inside(this.sharedRoot()) || inside(this.privateRoot()) ? 'note' : null;
   }
   // a note with exactly one "# Heading" at its top uses that as its title, otherwise the file name
+  // a freshly opened note has its cursor on the (hidden) title line, which would make that line visible again: start below it
+  leaveTitle(v, f) {
+    const cm = v.editor && v.editor.cm; if (!cm || !cm.state || v._altCursor === f.path) return; v._altCursor = f.path;
+    if (!this.hasTitleHeading(f)) return; const doc = cm.state.doc, h = this.app.metadataCache.getFileCache(f).headings[0], sel = cm.state.selection.main;
+    let n = h.position.start.line + 1; if (n > doc.lines || !sel.empty || doc.lineAt(sel.head).number > n) return;
+    n++; while (n < doc.lines && !doc.line(n).text.trim()) n++; if (n <= doc.lines) cm.dispatch({ selection: { anchor: doc.line(n).from } });
+  }
   hasTitleHeading(f) { const hs = (this.app.metadataCache.getFileCache(f) || {}).headings || []; return hs.length > 0 && hs[0].level === 1 && hs.filter((x) => x.level === 1).length === 1; }
   titleOf(f) {
     return this.hasTitleHeading(f) ? this.app.metadataCache.getFileCache(f).headings[0].heading.replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/[*_`]/g, '') : f.basename;
