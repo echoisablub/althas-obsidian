@@ -97,7 +97,7 @@ class Features {
   oneBanner(box, f) {
     const { t, set } = this.tension(f), st = nationStyle(f.basename);
     const w = h('div', 'alf-banner', box); w.style.setProperty('--nat', st.color);
-    const cv = h('canvas', 'alf-flag', w); cv.width = 150; cv.height = 236; cv.title = `${f.basename} – open`; cv.onclick = (e) => this.go(f, e);
+    const cv = h('canvas', 'alf-flag', w); cv.width = 300; cv.height = 472; cv.title = `${f.basename} – open`; cv.onclick = (e) => this.go(f, e);
     setIco(h('div', 'alf-crest', w), st.icon);
     h('div', 'alf-banner-name', w, f.basename);
     const row = h('div', 'alf-banner-row', w);
@@ -109,8 +109,8 @@ class Features {
     this.burn(cv, this.c.bannerFor(f, this.c.fm(f) || {}, 'nation'), st.color, t, f.basename);
   }
   burn(cv, src, color, t, seed) {
-    const W = cv.width, H = cv.height, g = cv.getContext('2d'), rnd = seeded(seed);
-    const flag = document.createElement('canvas'); flag.width = W; flag.height = H;
+    const Q = 2, W = cv.width / Q, H = cv.height / Q, g = cv.getContext('2d'), rnd = seeded(seed); g.scale(Q, Q);
+    const flag = document.createElement('canvas'); flag.width = W * Q; flag.height = H * Q; flag.getContext('2d').scale(Q, Q);
     // jagged edge the fire has eaten into the cloth
     const n = 31, jag = Array.from({ length: n }, () => rnd()), edgeAt = (x) => { const p = (x / W) * (n - 1), i = Math.min(n - 2, Math.floor(p)), k = p - i; return jag[i] * (1 - k) + jag[i + 1] * k; };
     const eaten = t <= 0 ? 0 : 14 + t * 13, edge = [];
@@ -134,12 +134,12 @@ class Features {
     const draw = (time) => {
       g.clearRect(0, 0, W, H);
       const sway = Math.sin(time / 1500 + jag[0] * 6) * 1.6;
-      for (let y = 0; y < H; y += 4) g.drawImage(flag, 0, y, W, 4, Math.sin(time / 700 + y / 38) * 1.5 * (y / H) + sway * (y / H), y, W, 4);
+      for (let y = 0; y < H; y += 4) g.drawImage(flag, 0, y * Q, W * Q, 4 * Q, Math.sin(time / 700 + y / 38) * 1.5 * (y / H) + sway * (y / H), y, W, 4);
       if (t <= 0) return;
       for (let x = 0; x < fw; x++) { const ey = Math.min(fh - 1, Math.round(edge[Math.round((x / fw) * W)] / 3)); const on = x > 2 && x < fw - 3 && Math.random() < 0.35 + t * 0.065; const k = ey * fw + x, seed = heat[k] * 0.6 + 0.4 * (on ? 1.15 : 0.35); for (let y = ey - 1; y < fh; y++) heat[y * fw + x] = x < 2 || x > fw - 3 ? 0 : Math.min(1, seed); }
       for (let y = 0; y < fh - 1; y++) for (let x = 0; x < fw; x++) { const v = heat[(y + 1) * fw + Math.max(0, Math.min(fw - 1, x + Math.floor(Math.random() * 3) - 1))]; if (v > 0 || heat[y * fw + x] > 0) { const ey = edge[Math.round((x / fw) * W)] / 3; if (y < Math.round(ey) - 1) heat[y * fw + x] = Math.max(0, v - Math.random() * cool); } }
       for (let i = 0; i < fw * fh; i++) { const v = i / fw > edge[Math.round(((i % fw) / fw) * W)] / 3 + 1.5 ? 0 : heat[i], j = i * 4; px.data[j] = Math.min(255, 330 * v); px.data[j + 1] = 188 * v * v; px.data[j + 2] = 62 * v * v * v * v; px.data[j + 3] = v < 0.12 ? 0 : Math.min(225, 300 * (v - 0.1)); }
-      fg.putImageData(px, 0, 0); g.save(); g.globalCompositeOperation = 'lighter'; g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.filter = 'blur(1.6px)'; g.drawImage(fire, 0, 0, W, fh * 3); g.filter = 'blur(9px)'; g.globalAlpha = 0.32; g.drawImage(fire, 0, -4, W, fh * 3); g.filter = 'none'; g.globalAlpha = 1;
+      fg.putImageData(px, 0, 0); g.save(); g.globalCompositeOperation = 'lighter'; g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.filter = 'blur(3.2px)'; g.drawImage(fire, 0, 0, W, fh * 3); g.filter = 'blur(18px)'; g.globalAlpha = 0.32; g.drawImage(fire, 0, -4, W, fh * 3); g.filter = 'none'; g.globalAlpha = 1;
       if (Math.random() < t * 0.05) { const x = 12 + Math.random() * (W - 24); sparks.push({ x, y: edge[Math.round(x)], v: 0.8 + Math.random() * 1.6, l: 1 }); }
       sparks = sparks.filter((q) => q.l > 0); for (const q of sparks) { q.y -= q.v; q.x += Math.sin(q.y / 9) * 0.5; q.l -= 0.014; g.fillStyle = `rgba(255,${150 + 80 * q.l | 0},80,${q.l})`; g.fillRect(q.x, q.y, 1.8, 1.8); }
       g.restore();

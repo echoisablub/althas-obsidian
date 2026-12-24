@@ -476,3 +476,4 @@ button.alf-seal { position: absolute; z-index: 5; left: 50%; top: 60%; width: 92
 @container (max-width: 760px) { .alf-rel-bar { position: static; flex-direction: row; padding: 10px 10px 0; } }
 /* the paper has its own masthead */
 .alt-header.alt-type-courier { display: none; }
+.alf-date { display: flex; gap: 8px; align-items: center; } .alf-date input[type="number"] { width: 76px; }

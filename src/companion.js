@@ -430,19 +430,20 @@ class Companion {
       const tile = (icon, big, label, target, tone) => {
         const t = h('div', 'alt-tile' + (tone ? ' tone-' + tone : ''), box);
         setIco(h('div', 'alt-tile-icon', t), icon); h('div', 'alt-tile-big' + (String(big).length > 7 ? ' is-text' : ''), t, String(big)); h('div', 'alt-tile-label', t, label);
-        if (target) { t.addClass('is-link'); t.onclick = (e) => this.app.workspace.openLinkText(target, ctx.sourcePath, e.metaKey || e.ctrlKey); }
+        if (typeof target === 'function') { t.addClass('is-link'); t.title = 'Click to change'; t.onclick = target; }
+        else if (target) { t.addClass('is-link'); t.onclick = (e) => this.app.workspace.openLinkText(target, ctx.sourcePath, e.metaKey || e.ctrlKey); }
       };
       const sess = this.sessions();
       for (const w of want) {
         if (w === 'next') {
           const home = all.find((f) => f.basename === 'Home (Party)'); const v = home && (this.fm(home) || {}).next_session;
-          if (!v) { tile('calendar-clock', '—', 'next session: set date', 'Home (Party)', 'mute'); continue; }
+          if (!v) { tile('calendar-clock', '—', 'next session: set date', () => new DateModal(this, 'next').open(), 'mute'); continue; }
           const d = new Date(String(v).slice(0, 10) + 'T00:00'), now = new Date(); now.setHours(0, 0, 0, 0);
           const days = Math.round((d - now) / 864e5);
-          tile('calendar-clock', days === 0 ? 'Today!' : days === 1 ? 'Tomorrow' : days < 0 ? `${-days} d ago` : `in ${days} d`, 'next session · ' + d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }), 'Home (Party)', days >= 0 && days <= 1 ? 'good' : undefined);
+          tile('calendar-clock', days === 0 ? 'Today!' : days === 1 ? 'Tomorrow' : days < 0 ? `${-days} d ago` : `in ${days} d`, 'next session · ' + d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }), () => new DateModal(this, 'next').open(), days >= 0 && days <= 1 ? 'good' : undefined);
         } else if (w === 'today') {
-          const last = sess[sess.length - 1]; const d = last && fmtDay(last.fm['fc-date']);
-          tile('sun-moon', d ? d.replace(/ \d+ AA$/, '') : '—', d ? 'in-game · year ' + d.match(/(\d+) AA$/)[1] + ' AA' : 'in-game date', 'Chronicle');
+          const d = fmtDay(this.todayIngame());
+          tile('sun-moon', d ? d.replace(/ \d+ AA$/, '') : '—', d ? 'in-game · year ' + d.match(/(\d+) AA$/)[1] + ' AA' : 'in-game date: set', () => new DateModal(this, 'ingame').open());
         } else if (w === 'sessions') tile('dices', sess.length, 'sessions played', sess.length ? sess[sess.length - 1].f.path : null);
         else if (w === 'quests') tile('compass', of('quest', shared).filter((f) => String(this.fm(f).status || 'open').trim().startsWith('open')).length, 'open quests', 'Quests.base');
         else if (w === 'questions') {
@@ -492,7 +493,13 @@ class Companion {
     if (!r || !r.kind) return;
     await this.createKind(kind || r.kind, r.name, r.date);
   }
-  todayIngame() { const s = this.sessions(); return (s.length && s[s.length - 1].fm['fc-date']) || ''; }
+  todayIngame() { const o = (this.fm(this.partyHome()) || {}).today_ingame; if (dayIdx(o) !== null) return String(o); const s = this.sessions(); return (s.length && s[s.length - 1].fm['fc-date']) || ''; }
+  partyHome() { return this.files().find((f) => f.basename === 'Home (Party)') || null; }
+  async setNextSession(v) { const h = this.partyHome(); if (h) await this.app.fileManager.processFrontMatter(h, (x) => { x.next_session = v || null; }); }
+  async setTodayIngame(v) {
+    const h = this.partyHome(); if (h) await this.app.fileManager.processFrontMatter(h, (x) => { x.today_ingame = v; });
+    const m = this.files().find((f) => f.basename === 'Althas Map'); if (m) await this.app.vault.process(m, (t) => { const d = parseData(t); d.meta = d.meta || {}; d.meta.today = v; return writeBlock(t, serialize(d)); });
+  }
   // clicking a not-yet-existing [[link]] makes an empty note – ask what it is and put it where it belongs
   async classifyNew(f) {
     if (this.s.askNewNotes === false || !(f instanceof TFile) || f.extension !== 'md') return;
@@ -628,7 +635,7 @@ class Companion {
       await this.app.vault.process(mapNote, (text) => { const d = parseData(text); d.meta = d.meta || {}; d.meta.today = answers.date; return writeBlock(text, serialize(d)); });
     }
     const home = this.files().find((f) => f.basename === 'Home (Party)');
-    if (home && answers.next) await this.app.fileManager.processFrontMatter(home, (fm) => { fm.next_session = answers.next; });
+    if (home) await this.app.fileManager.processFrontMatter(home, (fm) => { if (answers.next) fm.next_session = answers.next; if (answers.date) fm.today_ingame = answers.date; });
     await this.app.workspace.getLeaf(false).openFile(sfile);
     new Notice(`${sbase} written.\n${created.length ? 'New: ' + created.join(', ') + '\n' : ''}${updated.length ? 'Updated: ' + [...new Set(updated)].join(', ') + '\n' : ''}${privMade.length ? 'Private: ' + privMade.length + ' rumors / favours' : ''}`, 12000);
     if (this.s.autoPublish !== false && this.canPublish()) setTimeout(() => this.publishWebsite(true), 8000);
@@ -760,6 +767,24 @@ class Companion {
       p.registerInterval(window.setInterval(() => { if (this.s.autoPublish !== false) this.publishWebsite(false).catch(console.error); }, 20 * 60 * 1000));
     });
   }
+}
+
+class DateModal extends Modal {
+  constructor(c, kind) { super(c.app); this.c = c; this.kind = kind; }
+  onOpen() {
+    const el = this.contentEl; el.addClass('alf-sell'); const c = this.c; let get, clear = null;
+    if (this.kind === 'next') {
+      h('h3', '', el, 'When do we play next?'); const i = h('input', '', el); i.type = 'date'; i.value = String((c.fm(c.partyHome()) || {}).next_session || '').slice(0, 10); setTimeout(() => i.focus(), 30);
+      get = async () => { if (!i.value) { new Notice('Pick a date first'); return false; } await c.setNextSession(i.value); }; clear = async () => { await c.setNextSession(''); this.close(); };
+    } else {
+      h('h3', '', el, 'What day is it in Althas?'); const cur = dayIdx(c.todayIngame()), k = cur === null ? 5 * 360 : cur, y0 = Math.floor(k / 360), m0 = Math.floor((k - y0 * 360) / 30), d0 = k - y0 * 360 - m0 * 30 + 1;
+      const r = h('div', 'alf-date', el), d = h('input', '', r), m = h('select', 'dropdown', r), y = h('input', '', r); d.type = y.type = 'number'; d.min = 1; d.max = 30; d.value = d0; y.value = y0; MONTHS.forEach((n, i) => { const o = h('option', '', m, n); o.value = i + 1; }); m.value = m0 + 1; h('span', '', r, 'AA');
+      get = async () => { const D = Number(d.value), Y = Number(y.value); if (!(D >= 1 && D <= 30) || !Number.isInteger(D) || !Number.isInteger(Y) || y.value === '') { new Notice('A day from 1 to 30 and a year, please'); return false; } await c.setTodayIngame(`${Y}-${String(m.value).padStart(2, '0')}-${String(D).padStart(2, '0')}`); };
+    }
+    const row = h('div', 'alf-date', el), ok = h('button', 'mod-cta', row, 'Save'); if (clear) { const x = h('button', '', row, 'No date'); x.onclick = () => clear().catch(console.error); }
+    const save = async () => { try { if ((await get()) !== false) this.close(); } catch (e) { console.error(e); new Notice('Could not save the date'); } }; ok.onclick = save; el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); save(); } });
+  }
+  onClose() { this.contentEl.empty(); }
 }
 
 class FinishModal extends Modal {
