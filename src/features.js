@@ -311,7 +311,7 @@ class Features {
   achievementsBlock(source, el, ctx) {
     const box = h('div', 'alf-ach', el);
     this.live(el, ctx, () => { this.achievements(source).then((L) => {
-      box.innerHTML = ''; const n = L.filter((a) => a.done).length; const bar = h('div', 'alq-bar', box), add = h('button', 'alt-action is-primary', bar), E = this.plugin.edit, file = this.app.vault.getAbstractFileByPath(ctx.sourcePath); setIco(add, 'plus'); h('span', '', add, 'New achievement'); add.onclick = () => new AchModal(E, file).open(); h('div', 'alf-ach-sum', bar, `${n} of ${L.length} earned`); const g = h('div', 'alf-ach-grid', box);
+      box.innerHTML = ''; const n = L.filter((a) => a.done).length; const bar = h('div', 'alz-bar', box), add = h('button', 'alt-action is-primary', bar), E = this.plugin.edit, file = this.app.vault.getAbstractFileByPath(ctx.sourcePath); setIco(add, 'plus'); h('span', '', add, 'New achievement'); add.onclick = () => new AchModal(E, file).open(); h('div', 'alf-ach-sum', bar, `${n} of ${L.length} earned`); const g = h('div', 'alf-ach-grid', box);
       for (const a of L.sort((x, y) => y.done - x.done || (y.have / y.need) - (x.have / x.need))) { const d = h('div', 'alf-badge' + (a.done ? ' is-done' : ''), g); setIco(h('div', 'alf-medal', d), a.icon); const t = h('div', 'alf-badge-t', d); h('div', 'alf-badge-n', t, a.name); h('div', 'alf-badge-d', t, a.desc); if (!a.done && a.need > 1) { const b = h('div', 'alf-prog', t); h('i', '', b).style.width = (100 * a.have) / a.need + '%'; h('small', '', t, `${a.have} / ${a.need}`); } if (a.own) { d.classList.add('is-own'); d.title = 'Change'; d.onclick = () => new AchModal(E, file, a).open(); } }
     }).catch(console.error); });
   }

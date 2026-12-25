@@ -1,5 +1,8 @@
 # What is new
 
+## 1.15.3
+- The moodboard looks right again (the new quote cards had got in its way).
+
 ## 1.15.2
 - Phone and tablet: a button to join, the whole map toolbar, two fingers zoom the map.
 
