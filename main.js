@@ -201,6 +201,7 @@ function setIco(el, name) {
 }
 function h(tag, cls, parent, text) {
   const e = document.createElement(tag);
+  if (tag === 'input') e.type = 'text'; // without it the theme leaves the field unstyled
   if (cls) e.className = cls;
   if (text !== undefined) {
     const m = typeof text === 'string' && text.match(/^@([a-z0-9-]+)(?:\s([\s\S]*))?$/);
@@ -374,7 +375,7 @@ class MapView extends MarkdownRenderChild {
       clearTimeout(this._reloadT);
       this._reloadT = setTimeout(() => (this.drag || this.draft || this.erasing || this.reveal || this.pinch) ? (this._pendingReload = true) : this.reload(), 120);
     }));
-    this._ro = new ResizeObserver(() => this.render());
+    this._ro = new ResizeObserver(() => { if (!this._fitted) { this.fit(); this.takeOver(); } else if (this._fitted === JSON.stringify(this.view)) this.fit(); else this.render(); }); // nobody has moved the map yet: keep it centred
     this._ro.observe(this.canvas);
   }
   onunload() {
@@ -427,19 +428,22 @@ class MapView extends MarkdownRenderChild {
     const auto = !this.cfg.height || this.cfg.height === 'auto';
     root.style.setProperty('--am-height', auto ? '640px' : this.cfg.height);
     if (auto && window.ResizeObserver) {
-      // map height follows the page: as tall as the image needs at this width, but never taller than ~80 % of the window
+      // map height follows the page: as tall as the image needs at this width, but never taller than the window
       const fit = () => {
         const w = root.clientWidth; if (!w || root.classList.contains('am-full')) return;
         const ratio = this.iw && this.ih ? this.ih / this.iw : 0.78;
-        const hgt = Math.round(Math.max(320, Math.min(w * ratio + 10, window.innerHeight * 0.8)));
+        const win = root.ownerDocument.defaultView || window, sc = root.closest('.markdown-preview-view, .cm-scroller'), box = root.getBoundingClientRect();
+        // near the top of a page the whole map fits into the window without scrolling
+        const top = sc ? box.top + sc.scrollTop : win.innerHeight, bar = this.tb0 ? this.tb0.offsetHeight : 54, room = win.innerHeight - top - bar - 44;
+        const hgt = Math.round(Math.max(320, Math.min(w * ratio + 10, room >= 360 ? room : win.innerHeight * 0.8)));
         root.style.setProperty('--am-height', hgt + 'px');
       };
-      const ro = new ResizeObserver(() => fit()); ro.observe(root); this._fitHeight = fit;
+      const ro = new ResizeObserver(() => fit()); ro.observe(root); this._fitHeight = fit; for (const ms of [250, 900]) setTimeout(() => { if (root.isConnected) { const z = root.closest('.markdown-preview-sizer, .cm-sizer'); if (z) ro.observe(z); fit(); } }, ms);
       this.register && this.register(() => ro.disconnect());
     }
     this.root = root;
 
-    const tb = h('div', 'am-toolbar', root);
+    const tb = this.tb0 = h('div', 'am-toolbar', root);
     const g1 = h('div', 'am-group', tb);
     this.toolBtns = {};
     for (const [id, icon, tip] of TOOLS) {
@@ -576,7 +580,7 @@ class MapView extends MarkdownRenderChild {
     const r = this.rect(); if (!this.iw || !r.width) return;
     const s = Math.min(r.width / this.iw, r.height / this.ih);
     this.view = { s, tx: (r.width - this.iw * s) / 2, ty: (r.height - this.ih * s) / 2 };
-    this.minS = s * 0.5; this.render();
+    this._fitted = JSON.stringify(this.view); this.minS = s * 0.5; this.render();
   }
   zoomAt(sx, sy, f) {
     const s2 = Math.max(this.minS || 0.05, Math.min(10, this.view.s * f));
@@ -1219,6 +1223,8 @@ class MapView extends MarkdownRenderChild {
 
     const lab = h('input', '', field(it.kind === 'text' ? 'Text' : 'Name')); lab.value = it.label || ''; lab.placeholder = 'e.g. Roseport, Ambush, Nysa';
     lab.oninput = deb(() => save({ label: lab.value }));
+    if (focusLabel) this._nameAt = Date.now(); // a new marker: type its name right away, also when the panel is drawn again after saving
+    if (Date.now() - (this._nameAt || 0) < 900 && !obsidian.Platform.isMobile) setTimeout(() => { if (lab.isConnected && !side.contains(document.activeElement)) lab.focus({ preventScroll: true }); }, 60);
     const desc = h('textarea', '', field('Notes')); desc.value = it.desc || ''; desc.rows = 3;
     desc.oninput = deb(() => save({ desc: desc.value }));
 
@@ -1619,6 +1625,7 @@ const KINDS_NEW = {
   mynpc: { label: 'My notes on an NPC (private)', icon: 'user-round', priv: 'NPCs', fm: (n) => ({ type: 'npc-private', about: `[[${n}]]` }), body: '## What I know\n- \n\n## What I think of them\n- \n' },
   secret: { label: 'Secret (private)', icon: 'lock', priv: 'Secrets', fm: () => ({ type: 'secret', teaser: '', known_by: [] }), body: '- \n' },
 };
+const kindTitle = (k) => (k === 'mynpc' ? 'My notes on an NPC' : 'New ' + KINDS_NEW[k].label[0].toLowerCase() + KINDS_NEW[k].label.slice(1).replace(/ \((?:private|NPC|with date|fills up)\)/, ''));
 const yamlOf = (o) => Object.entries(o).map(([k, v]) => Array.isArray(v) ? (v.length ? `${k}:\n` + v.map((x) => `  - ${JSON.stringify(x)}`).join('\n') : `${k}: []`) : `${k}: ${v === '' ? '' : typeof v === 'string' && /[\[:#{}"']|^\s|\s$/.test(v) ? JSON.stringify(v) : v}`).join('\n');
 
 class KindModal extends Modal {
@@ -1632,17 +1639,22 @@ class KindModal extends Modal {
     const dwrap = c.createDiv({ cls: 'alt-kind-date' }); dwrap.hide && dwrap.hide(); dwrap.style.display = 'none';
     const dinp = dwrap.createEl('input', { type: 'text' }); dinp.placeholder = 'In-game date, e.g. 5-01-15'; dinp.value = date; const dlab = dwrap.createDiv({ cls: 'alt-finish-date' });
     dinp.oninput = () => { date = dinp.value; dlab.setText(fmtDay(date)); }; dlab.setText(fmtDay(date));
+    const pick = (k) => {
+      const K = KINDS_NEW[k]; if (!name.trim()) { new Notice('Give it a name first'); return; }
+      if (K.date && dayIdx(date) === null) { dwrap.style.display = ''; dinp.focus(); new Notice('When did it happen? e.g. 5-01-15'); return; }
+      this.done = true; this.close(); this.res({ kind: k, name: name.trim(), date });
+    };
+    if (o.only) { // the kind is already clear: a name is enough
+      if (KINDS_NEW[o.only].date) dwrap.style.display = ''; c.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); pick(o.only); } }));
+      const b = c.createDiv({ cls: 'am-modal-buttons' }).createEl('button', { cls: 'mod-cta', text: 'Create' }); b.onclick = () => pick(o.only); return;
+    }
     const grid = c.createDiv({ cls: 'alt-kind-grid' });
     const groups = [['Party (Shared)', Object.keys(KINDS_NEW).filter((k) => KINDS_NEW[k].shared)], ['Private (only you)', this.o.priv || Object.keys(KINDS_NEW).filter((k) => KINDS_NEW[k].priv)]];
     for (const [title, keys] of groups) {
       grid.createDiv({ cls: 'alt-kind-group', text: title });
       for (const k of keys) {
         const K = KINDS_NEW[k]; const b = grid.createEl('button', { cls: 'alt-kind-btn' }); setIco(b, K.icon); h('span', '', b, K.label.replace(' (private)', ''));
-        b.onclick = () => {
-          if (!name.trim()) { new Notice('Give it a name first'); return; }
-          if (K.date && dayIdx(date) === null) { dwrap.style.display = ''; dinp.focus(); new Notice('When did it happen? e.g. 5-01-15'); return; }
-          this.done = true; this.close(); this.res({ kind: k, name: name.trim(), date });
-        };
+        b.onclick = () => pick(k);
       }
     }
     if (o.allowPlain) { const p = c.createEl('button', { cls: 'alt-kind-plain', text: 'Just a normal note' }); p.onclick = () => { this.done = true; this.close(); this.res({ kind: null }); }; }
@@ -1751,17 +1763,19 @@ class Companion {
       }
       const hosts = [...v.containerEl.querySelectorAll('.cm-sizer, .markdown-preview-sizer')];
       for (const host of hosts) {
-        const old = host.querySelector(':scope > .alt-header, :scope > .mod-header > .alt-header');
+        const all = this.headersIn(host), old = all.find((e) => e.dataset.sig === sig) || all[0]; all.forEach((e) => { if (e !== old) e.remove(); }); // never two
         if (!type) { host._altHd = null; if (old) old.remove(); continue; }
         if (old && old.dataset.sig === sig) continue;
-        if (onlyMissing && old) continue;
-        const hd = this.buildHeader(f, fm || {}, type, title); hd.dataset.sig = sig; host._altHd = hd; host._altFor = f.path;
+        if (onlyMissing && old && old.dataset.path === f.path) continue;
+        const hd = this.buildHeader(f, fm || {}, type, title); hd.dataset.sig = sig; hd.dataset.path = f.path; host._altHd = hd; host._altFor = f.path;
         if (old) old.replaceWith(hd); else this.placeHeader(host, hd);
         this.keepHeader(host, v);
       }
     });
   }
+  headersIn(host) { return [...host.querySelectorAll(':scope > .alt-header, :scope > .mod-header > .alt-header')]; }
   placeHeader(host, hd) {
+    this.headersIn(host).forEach((e) => { if (e !== hd) e.remove(); });
     // reading view: inside Obsidian's own note header, which survives every redraw
     const own = host.matches('.markdown-preview-sizer') && host.querySelector(':scope > .mod-header'); if (own) { own.append(hd); return; }
     const inl = host.querySelector(':scope > .inline-title') || host.querySelector(':scope > .mod-header');
@@ -2088,7 +2102,7 @@ class Companion {
     return f;
   }
   async quickNew(kind) {
-    const r = await new KindModal(this.app, { priv: this.privKinds(), title: kind ? 'New ' + KINDS_NEW[kind].label.toLowerCase() : 'Create something new', date: this.todayIngame() }).ask();
+    const r = await new KindModal(this.app, { priv: this.privKinds(), title: kind ? kindTitle(kind) : 'Create something new', only: kind, date: this.todayIngame() }).ask();
     if (!r || !r.kind) return;
     const f = await this.createKind(kind || r.kind, r.name, r.date); if (f) await this.plugin.edit.fresh(f);
   }
@@ -2393,9 +2407,14 @@ class Companion {
     p.registerMarkdownCodeBlockProcessor('althas-nav', (src, el, ctx) => this.navBlock(src, el, ctx));
     p.registerMarkdownCodeBlockProcessor('althas-actions', (src, el) => this.actionsBlock(src, el));
     p.addCommand({ id: 'new-thing', name: 'Create something new (person, place, quest, rumor …)', callback: () => this.quickNew() });
-    for (const k of Object.keys(KINDS_NEW)) p.addCommand({ id: 'new-' + k, name: 'New ' + KINDS_NEW[k].label.toLowerCase(), callback: () => this.quickNew(k) });
+    for (const k of Object.keys(KINDS_NEW)) p.addCommand({ id: 'new-' + k, name: kindTitle(k), checkCallback: (chk) => { const ok = !KINDS_NEW[k].priv || (this.privateRoot() !== null && this.privKinds().includes(k)); if (!chk && ok) this.quickNew(k); return ok; } });
     p.addRibbonIcon('plus-circle', 'Althas: create something new', () => this.quickNew());
     p.registerMarkdownPostProcessor((el) => { this.cardIcons(el); setTimeout(() => this.cardIcons(el), 50); });
+    // a nation's relations already stand in its header, so the list in the note is only there for the website and for editing
+    p.registerMarkdownPostProcessor((el, ctx) => {
+      if (this.s.headers === false || (ctx.frontmatter || {}).type !== 'nation') return; const h2 = el.querySelector(':scope > h2'), ul = el.querySelector(':scope > ul');
+      if ((h2 && /^relationships$/i.test(h2.textContent.trim())) || (ul && [...ul.children].every((li) => /^(allied|friendly|unfriendly|enemies|nemeses) \(/i.test(li.textContent.trim())))) el.addClass('alt-twice');
+    });
     p.addCommand({ id: 'toggle-properties', name: 'Show / hide properties', callback: () => this.toggleProps() });
     p.addCommand({ id: 'fill-properties', name: 'Fill properties from links now', callback: () => this.autoProps() });
     p.addCommand({ id: 'start-live-notes', name: 'Start live notes for tonight', callback: () => this.startLive() });
@@ -2497,19 +2516,17 @@ class Features {
   constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; }
   get s() { return this.plugin.settings; }
   // ---------- small helpers ----------
-  // draws only while the element is on screen, stops for good once it is removed
+  // draws only while the element is on screen and Obsidian is the window in use, stops for good once it is removed
   loop(node, fps, draw) {
-    const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let seen = false, last = 0, born = performance.now(), ever = false;
-    const io = new IntersectionObserver((es) => { const was = seen; seen = es[es.length - 1].isIntersecting; if (seen && !was) requestAnimationFrame(tick); });
+    const win = node.win || window, still = win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches, born = performance.now();
+    let seen = false, on = false, ever = false;
+    const end = () => { io.disconnect(); win.removeEventListener('focus', go); }, gone = () => this.dead || this.plugin._gone || (!node.isConnected && (ever || performance.now() - born > 8000));
     const tick = (t) => {
-      if (this.dead || (!node.isConnected && (ever || t - born > 8000))) { io.disconnect(); return; }
-      if (node.isConnected) ever = true;
-      if (!seen) return;
-      if (t - last >= 1000 / fps) { last = t; draw(t); }
-      if (!still) requestAnimationFrame(tick);
+      on = false; if (gone()) { end(); return; } if (node.isConnected) ever = true; if (!seen) return;
+      draw(t); if (!still && node.ownerDocument.hasFocus()) { on = true; win.setTimeout(() => win.requestAnimationFrame(tick), 1000 / fps - 6); }
     };
-    io.observe(node);
+    const go = () => { if (gone()) { end(); return; } if (seen && !on) { on = true; win.requestAnimationFrame(tick); } };
+    const io = new IntersectionObserver((es) => { seen = es[es.length - 1].isIntersecting; go(); }); io.observe(node); win.addEventListener('focus', go);
   }
   image(src, cb) { if (!src) return null; const im = new Image(); im.onload = () => cb && cb(im); im.src = src; return im; }
   sharedOf(type) { const r = this.c.sharedRoot(); if (r === null) return []; return this.c.files().filter((f) => f.path.startsWith(r + '/') && !this.c.isTemplate(f) && !/99 System\//.test(f.path) && (this.c.fm(f) || {}).type === type); }
@@ -2587,7 +2604,7 @@ class Features {
   }
   burn(cv, src, color, t, seed) {
     const Q = 2, W = cv.width / Q, H = cv.height / Q, g = cv.getContext('2d'), rnd = seeded(seed); g.scale(Q, Q);
-    const flag = document.createElement('canvas'); flag.width = W * Q; flag.height = H * Q; flag.getContext('2d').scale(Q, Q);
+    const flag = document.createElement('canvas'); flag.width = W * Q; flag.height = H * Q; flag.getContext('2d').scale(Q, Q); const cloth = document.createElement('canvas'); cloth.width = flag.width; cloth.height = flag.height;
     // jagged edge the fire has eaten into the cloth
     const n = 31, jag = Array.from({ length: n }, () => rnd()), edgeAt = (x) => { const p = (x / W) * (n - 1), i = Math.min(n - 2, Math.floor(p)), k = p - i; return jag[i] * (1 - k) + jag[i + 1] * k; };
     const eaten = t <= 0 ? 0 : 14 + t * 13, edge = [];
@@ -2604,26 +2621,35 @@ class Features {
       if (t > 0) for (let x = 0; x <= W; x += 2) { const y = edge[x], c = f.createLinearGradient(0, y - 34, 0, y); c.addColorStop(0, 'rgba(12,6,4,0)'); c.addColorStop(1, 'rgba(12,6,4,.95)'); f.fillStyle = c; f.fillRect(x, y - 34, 2, 35); }
       f.restore();
       f.fillStyle = '#6b4a2c'; f.fillRect(0, 3, W, 7); f.fillStyle = '#d9b36c'; f.beginPath(); f.arc(4, 6.5, 4, 0, 7); f.arc(W - 4, 6.5, 4, 0, 7); f.fill();
+      const c = cloth.getContext('2d'); c.clearRect(0, 0, cloth.width, cloth.height); c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = 12; c.shadowOffsetY = 8; c.drawImage(flag, 0, 0); // the shadow is painted once, not on every frame
     };
     paint(null);
     const fw = 50, fh = 79, heat = new Float32Array(fw * fh), fire = document.createElement('canvas'); fire.width = fw; fire.height = fh; const fg = fire.getContext('2d'), px = fg.createImageData(fw, fh);
-    const cool = 0.16 - t * 0.0085; let sparks = [];
+    const glow = document.createElement('canvas'); glow.width = 10; glow.height = 16; const gg = glow.getContext('2d'), col = Array.from({ length: fw }, (_, x) => edge[Math.round((x / fw) * W)] / 3);
+    const cool = 0.16 - t * 0.0085, top = Math.max(0, Math.floor(Math.min(...col)) - 16); let sparks = [];
+    const step = () => {
+      for (let x = 0; x < fw; x++) { const ey = Math.min(fh - 1, Math.round(col[x])); const on = x > 2 && x < fw - 3 && Math.random() < 0.35 + t * 0.065; const k = ey * fw + x, seed = heat[k] * 0.6 + 0.4 * (on ? 1.15 : 0.35); for (let y = ey - 1; y < fh; y++) heat[y * fw + x] = x < 2 || x > fw - 3 ? 0 : Math.min(1, seed); }
+      for (let y = 0; y < fh - 1; y++) for (let x = 0; x < fw; x++) { const v = heat[(y + 1) * fw + Math.max(0, Math.min(fw - 1, x + Math.floor(Math.random() * 3) - 1))]; if (v > 0 || heat[y * fw + x] > 0) { const ey = col[x]; if (y < Math.round(ey) - 1) heat[y * fw + x] = Math.max(0, v - Math.random() * cool); } }
+    };
     const draw = (time) => {
       g.clearRect(0, 0, W, H);
       const sway = Math.sin(time / 1500 + jag[0] * 6) * 1.6;
-      for (let y = 0; y < H; y += 4) g.drawImage(flag, 0, y * Q, W * Q, 4 * Q, Math.sin(time / 700 + y / 38) * 1.5 * (y / H) + sway * (y / H), y, W, 4);
+      for (let y = 0; y < H; y += 4) g.drawImage(cloth, 0, y * Q, W * Q, 4 * Q, Math.sin(time / 700 + y / 38) * 1.5 * (y / H) + sway * (y / H), y, W, 4);
       if (t <= 0) return;
-      for (let x = 0; x < fw; x++) { const ey = Math.min(fh - 1, Math.round(edge[Math.round((x / fw) * W)] / 3)); const on = x > 2 && x < fw - 3 && Math.random() < 0.35 + t * 0.065; const k = ey * fw + x, seed = heat[k] * 0.6 + 0.4 * (on ? 1.15 : 0.35); for (let y = ey - 1; y < fh; y++) heat[y * fw + x] = x < 2 || x > fw - 3 ? 0 : Math.min(1, seed); }
-      for (let y = 0; y < fh - 1; y++) for (let x = 0; x < fw; x++) { const v = heat[(y + 1) * fw + Math.max(0, Math.min(fw - 1, x + Math.floor(Math.random() * 3) - 1))]; if (v > 0 || heat[y * fw + x] > 0) { const ey = edge[Math.round((x / fw) * W)] / 3; if (y < Math.round(ey) - 1) heat[y * fw + x] = Math.max(0, v - Math.random() * cool); } }
-      for (let i = 0; i < fw * fh; i++) { const v = i / fw > edge[Math.round(((i % fw) / fw) * W)] / 3 + 1.5 ? 0 : heat[i], j = i * 4; px.data[j] = Math.min(255, 330 * v); px.data[j + 1] = 188 * v * v; px.data[j + 2] = 62 * v * v * v * v; px.data[j + 3] = v < 0.12 ? 0 : Math.min(225, 300 * (v - 0.1)); }
-      fg.putImageData(px, 0, 0); g.save(); g.globalCompositeOperation = 'lighter'; g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.filter = 'blur(3.2px)'; g.drawImage(fire, 0, 0, W, fh * 3); g.filter = 'blur(18px)'; g.globalAlpha = 0.32; g.drawImage(fire, 0, -4, W, fh * 3); g.filter = 'none'; g.globalAlpha = 1;
+      step();
+      for (let y = 0; y < fh; y++) for (let x = 0; x < fw; x++) { // softened here on the small picture, far cheaper than a blur on the big one
+        const i = y * fw + x; let v = 0; const m = Math.min(1, col[x] + 2.4 - y); if (m > 0) { const l = x ? i - 1 : i, q = x < fw - 1 ? i + 1 : i, u = y ? -fw : 0, d = y < fh - 1 ? fw : 0; v = (heat[i] * 4 + (heat[l] + heat[q] + heat[i + u] + heat[i + d]) * 2 + heat[l + u] + heat[q + u] + heat[l + d] + heat[q + d]) / 16 * m; }
+        const j = i * 4; px.data[j] = Math.min(255, 330 * v); px.data[j + 1] = 188 * v * v; px.data[j + 2] = 62 * v * v * v * v; px.data[j + 3] = v < 0.1 ? 0 : Math.min(225, 300 * (v - 0.1));
+      }
+      fg.putImageData(px, 0, 0); gg.clearRect(0, 0, 10, 16); gg.drawImage(fire, 0, 0, 10, 16); fg.globalCompositeOperation = 'lighter'; fg.globalAlpha = 0.3; fg.drawImage(glow, 0, -1, fw, fh); fg.globalAlpha = 1; fg.globalCompositeOperation = 'source-over';
+      g.save(); g.globalCompositeOperation = 'lighter'; g.drawImage(fire, 0, top, fw, fh - top, 0, top * 3, W, (fh - top) * 3); // only the part that burns
       if (Math.random() < t * 0.05) { const x = 12 + Math.random() * (W - 24); sparks.push({ x, y: edge[Math.round(x)], v: 0.8 + Math.random() * 1.6, l: 1 }); }
       sparks = sparks.filter((q) => q.l > 0); for (const q of sparks) { q.y -= q.v; q.x += Math.sin(q.y / 9) * 0.5; q.l -= 0.014; g.fillStyle = `rgba(255,${150 + 80 * q.l | 0},80,${q.l})`; g.fillRect(q.x, q.y, 1.8, 1.8); }
       g.restore();
     };
     this.image(src, (im) => { paint(im); draw(performance.now()); });
-    for (let i = 0; i < 26; i++) draw(i * 40);
-    this.loop(cv, 22, draw);
+    if (t > 0) for (let i = 0; i < 26; i++) step(); draw(0);
+    this.loop(cv, 18, draw);
   }
 
   // ---------- 2. "Previously on ..." ----------
@@ -2714,7 +2740,8 @@ class Features {
       const cols = h('div', 'alf-cols', box); const img = this.c.bannerFor(S.f, fm, 'session'); if (img) { const p = h('div', 'alf-photo', cols); p.style.backgroundImage = `url("${img}")`; }
       const art = (hdl, body, cls) => { const a = h('div', 'alf-art ' + (cls || ''), cols); h('div', 'alf-art-h', a, hdl); (Array.isArray(body) ? body : [body]).forEach((b) => h('p', '', a, b)); return a; };
       const news = this.bullets(text, /what happened|passiert|political shifts/i);
-      news.slice(0, 6).forEach((n) => { const cut = n.split(/\s[–—-]\s|[:;,.!?]\s?|\s(?:and|but|before|after|because|while|when|until|und|aber|weil|bevor|nachdem)\s/)[0]; if (cut.length < n.length - 3 && cut.split(' ').length > 1 && cut.split(' ').length < 11) art(cut[0].toUpperCase() + cut.slice(1), n); else art('In brief', n); });
+      const brief = [];
+      news.slice(0, 6).forEach((n) => { const cut = n.split(/\s[–—-]\s|[:;,.!?]\s?|\s(?:and|but|before|after|because|while|when|until|und|aber|weil|bevor|nachdem)\s/)[0]; if (cut.length < n.length - 3 && cut.split(' ').length > 1 && cut.split(' ').length < 11) art(cut[0].toUpperCase() + cut.slice(1), n); else brief.push(n); }); if (brief.length) art('In brief', brief);
       const nat = this.nations().filter((f) => this.tension(f).set).map((f) => `${f.basename}: ${tensionWord(this.tension(f).t)}`); if (at === sess.length - 1 && nat.length) art('The state of the banners', nat);
       const miss = this.sharedOf('npc').filter((f) => /missing/i.test((this.c.fm(f) || {}).status || '')); if (miss.length && at === sess.length - 1) miss.slice(0, 2).forEach((f) => art('Have you seen this person?', `${f.basename}${this.c.fm(f).role ? ', ' + plain(this.c.fm(f).role).replace(/^./, (x) => x.toLowerCase()) : ''}. Word to the editor, discretion assured.`, 'is-boxed'));
       const people = [...asList(fm.npcs).map((x) => (linkText(x) || {}).alias).filter(Boolean), ...this.sharedOf('pc').map((f) => f.basename)], who = () => pick(people.length ? people : ['a certain broker']), land = () => pick(this.nations().map((f) => f.basename).concat(this.nations().length ? [] : ['Armada']));
@@ -3076,16 +3103,16 @@ class More {
     const c = this.c, F = this.f, pages = [], pg = (cls) => { const d = document.createElement('div'); d.className = 'alm-page ' + (cls || ''); pages.push(d); return d; }, sess = c.sessions(), quotes = [];
     const qf = c.files().find((x) => x.basename === 'Quotes'); if (qf) (await this.app.vault.cachedRead(qf)).split('\n').forEach((l) => { const m = l.match(/^\s*[-*]\s+(.*?)\s*\(\[\[([^\]|]+)/); if (m) quotes.push([plain(m[1]), m[2]]); });
     const cv = pg('is-cover'); setIco(h('div', 'alm-cover-i', cv), 'compass'); h('div', 'alm-cover-t', cv, cfg.title || 'Travel Journal'); h('div', 'alm-cover-s', cv, F.sharedOf('pc').map((f) => f.basename).join(', ')); 
-    const who = pg(); h('h3', '', who, 'Who we are'); for (const f of F.sharedOf('pc')) { const r = h('div', 'alm-j-pc', who), fm = c.fm(f); F.face(r, f, 'is-s'); const t = h('div', '', r); h('b', '', t, f.basename); h('span', '', t, [fm.class, fm.ancestry, fm.community].filter(Boolean).map(plain).join(' · ')); }
+    const who = pg(); h('div', 'alm-h3', who, 'Who we are'); for (const f of F.sharedOf('pc')) { const r = h('div', 'alm-j-pc', who), fm = c.fm(f); F.face(r, f, 'is-s'); const t = h('div', '', r); h('b', '', t, f.basename); h('span', '', t, [fm.class, fm.ancestry, fm.community].filter(Boolean).map(plain).join(' · ')); }
     for (const s of sess) {
-      const fm = s.fm, text = await this.app.vault.cachedRead(s.f), a = pg('is-pic'), im = c.bannerFor(s.f, fm, 'session'); const p = h('div', 'alm-j-photo', a); if (im) p.style.backgroundImage = `url("${im}")`; h('div', 'alm-j-date', a, fmtDay(fm['fc-date']) || String(fm.date || '')); h('h3', '', a, s.f.basename.replace(/^Session \d+\s*[–-]\s*/, '')); if (fm.summary) h('p', 'alm-j-lead', a, plain(fm.summary)); if (fm.location) h('div', 'alm-j-place', a, plain(fm.location));
-      const b = pg(), news = F.bullets(text, /what happened|passiert|recap/i).filter((x) => x !== plain(fm.summary)); h('h4', '', b, news.length ? 'What happened' : 'Nothing written down'); news.slice(0, 9).forEach((x) => h('p', 'alm-j-b', b, x)); if (!news.length) h('p', 'alm-j-b', b, 'The ink must have dried up that evening.');
-      const met = asList(fm.npcs).map((n) => c.resolve(n, s.f.path)).filter(Boolean).slice(0, 5); if (met.length) { h('h4', '', b, 'We met'); const r = h('div', 'alm-j-met', b); met.forEach((f) => { const w = h('div', '', r); F.face(w, f, 'is-s'); h('small', '', w, f.basename); }); }
+      const fm = s.fm, text = await this.app.vault.cachedRead(s.f), a = pg('is-pic'), im = c.bannerFor(s.f, fm, 'session'); const p = h('div', 'alm-j-photo', a); if (im) p.style.backgroundImage = `url("${im}")`; h('div', 'alm-j-date', a, fmtDay(fm['fc-date']) || String(fm.date || '')); h('div', 'alm-h3', a, s.f.basename.replace(/^Session \d+\s*[–-]\s*/, '')); if (fm.summary) h('p', 'alm-j-lead', a, plain(fm.summary)); if (fm.location) h('div', 'alm-j-place', a, plain(fm.location));
+      const b = pg(), news = F.bullets(text, /what happened|passiert|recap/i).filter((x) => x !== plain(fm.summary)); h('div', 'alm-h4', b, news.length ? 'What happened' : 'Nothing written down'); news.slice(0, 9).forEach((x) => h('p', 'alm-j-b', b, x)); if (!news.length) h('p', 'alm-j-b', b, 'The ink must have dried up that evening.');
+      const met = asList(fm.npcs).map((n) => c.resolve(n, s.f.path)).filter(Boolean).slice(0, 5); if (met.length) { h('div', 'alm-h4', b, 'We met'); const r = h('div', 'alm-j-met', b); met.forEach((f) => { const w = h('div', '', r); F.face(w, f, 'is-s'); h('small', '', w, f.basename); }); }
       const q = quotes.find((x) => x[1] === s.f.basename); if (q) h('div', 'alm-j-q', b, q[0]);
     }
     const note = c.files().find((f) => f.basename === 'Althas Map'); if (note) {
       const d = parseData(await this.app.vault.cachedRead(note)), img = this.app.metadataCache.getFirstLinkpathDest('Althas Map.png', note.path); if (img) {
-        const m = pg('is-map'); h('h3', '', m, 'Where we have been'); const src = this.app.vault.getResourcePath(img), size = await new Promise((r) => { const i = new Image(); i.onload = () => r([i.naturalWidth, i.naturalHeight]); i.onerror = () => r(null); i.src = src; });
+        const m = pg('is-map'); h('div', 'alm-h3', m, 'Where we have been'); const src = this.app.vault.getResourcePath(img), size = await new Promise((r) => { const i = new Image(); i.onload = () => r([i.naturalWidth, i.naturalHeight]); i.onerror = () => r(null); i.src = src; });
         if (size) { const svg = el_('svg', { viewBox: `60 50 ${size[0] - 120} ${size[1] - 100}` }, m); el_('image', { href: src, width: size[0], height: size[1] }, svg); for (const it of d.items.values()) { if (it.kind !== 'marker' || !TOKENS[(it.style || {}).shape]) continue; const col = (it.style || {}).color || '#a33', P = [...(it.trail || []).filter((q) => q.date).map((q) => q.pt), it.pts[0]]; if (P.length > 1) el_('polyline', { points: P.map((q) => q.join(',')).join(' '), fill: 'none', stroke: col, 'stroke-width': 11, 'stroke-dasharray': '26 18', 'stroke-linejoin': 'round' }, svg); P.forEach((q, i) => el_('circle', { cx: q[0], cy: q[1], r: i === P.length - 1 ? 24 : 12, fill: col, stroke: '#3a2713', 'stroke-width': 6 }, svg)); } }
       } }
     const end = pg('is-end'); h('div', 'alm-j-q', end, 'To be continued …'); if (pages.length % 2) pages.splice(pages.length - 1, 0, (() => { const d = document.createElement('div'); d.className = 'alm-page'; return d; })());
@@ -3139,12 +3166,12 @@ class More {
       const my = ++run, sess = C.sessions(), last = sess[sess.length - 1], hooks = last ? F.bullets(await this.app.vault.cachedRead(last.f), /hooks|open threads/i) : [], questions = await F.openQuestions(), know = []; for (const f of F.sharedOf('npc')) know.push([f, F.bullets(await this.app.vault.cachedRead(f), /party knows/i)]); if (my !== run) return;
       const ql = F.sharedOf('quest').filter((f) => /^open/i.test(String(C.fm(f).status || 'open'))), letters = [...F.privateOf('letter'), ...F.sharedOf('letter')].filter((f) => !/^Example\b/.test(f.basename)), pcs = F.sharedOf('pc'), Y = this.plugin.sync, own = (Y ? Y.players : []).map((g) => { const fs = this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(g.root + '/') && !/^_Example/.test(f.basename)); return { name: g.root.split('/').pop(), home: fs.find((f) => (C.fm(f) || {}).type === 'home') || fs[0], news: fs.filter((f) => (C.fm(f) || {}).type !== 'home').sort((x, y) => y.stat.mtime - x.stat.mtime).slice(0, 3) }; }), s = JSON.stringify([own.map((o) => [o.name, o.home && o.home.path, o.news.map((f) => [f.path, f.stat.mtime])]), hooks, questions, know.map(([f, k]) => [f.path, C.fm(f), k]), ql.map((f) => f.path), letters.map((f) => C.fm(f)), pcs.map((f) => C.fm(f)), last && last.fm]); if (s === sig) return; sig = s; box.innerHTML = '';
       const act = h('div', 'alt-actions', box), btn = (ic, l, fn, cta) => { const b = h('button', 'alt-action' + (cta ? ' is-primary' : ''), act); setIco(b, ic); h('span', '', b, l); b.onclick = fn; }; btn('mail', 'Write a letter', () => this.privateLetter().catch(console.error), true); btn('clapperboard', 'Previously on …', () => F.playIntro());
-      const g = h('div', 'alm-dm-grid', box), card = (ic, t, wide) => { const d = h('div', 'alm-dm-card' + (wide ? ' is-wide' : ''), g), x = h('div', 'alm-dm-h', d); setIco(x, ic); h('span', '', x, t); return h('div', 'alm-dm-b', d); }, li = (p, t, f, sub) => { const r = h('div', 'alm-dm-l' + (f ? ' is-link' : ''), p); h('span', '', r, t); if (sub) h('small', '', r, sub); if (f) r.onclick = (e) => F.go(f, e); }, none = (p, t) => h('div', 'alm-hint', p, t);
+      const g = h('div', 'alm-dm-grid', box), card = (ic, t, wide) => { const d = h('div', 'alm-dm-card' + (wide ? ' is-wide' : ''), g), x = h('div', 'alm-dm-h', d); setIco(x, ic); h('span', '', x, t); return h('div', 'alm-dm-b', d); }, li = (p, t, f, sub) => { const r = h('div', 'alm-dm-l' + (f ? ' is-link' : ''), p); h('span', '', r, t); if (sub) h('small', '', r, sub); if (f) r.onclick = (e) => F.go(f, e); }, none = (p, t) => h('div', 'alm-hint', p, t), cut = (p) => { const k = [...p.children]; if (k.length < 10) return; k.slice(8).forEach((x) => { x.style.display = 'none'; }); const m = h('button', 'alm-quiet', p, `Show all ${k.length}`); m.onclick = () => { k.forEach((x) => { x.style.display = ''; }); m.remove(); }; };
       const mine = (p, o) => { const a = h('a', 'alm-dm-own', p, '@lock-open ' + (o.news[0] ? 'Private folder, changed ' + new Date(o.news[0].stat.mtime).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'Private folder')); a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); if (o.home) F.go(o.home, e); }; }; let b = card('drama', 'The characters', true); const row = h('div', 'alm-dm-pcs', b); for (const f of pcs) { const m = C.fm(f), w = h('div', 'alm-dm-pc', row); F.face(w, f, 'is-s'); const t = h('div', '', w); h('b', '', t, f.basename); h('small', '', t, [m.class && `${plain(m.class)}${m.subclass ? ' (' + plain(m.subclass) + ')' : ''}`, m.level && 'level ' + m.level, m.player].filter(Boolean).join(' · ')); const low = (x) => String(x || '').trim().toLowerCase(), o = own.find((x) => [f.basename, m.character_name].map(low).includes(low(x.name))); if (o) { o.used = true; mine(t, o); } w.onclick = (e) => F.go(f, e); }
       own.filter((o) => !o.used).forEach((o) => { const w = h('div', 'alm-dm-pc', row), t = h('div', '', w); h('b', '', t, o.name); mine(t, o); });
-      b = card('compass', 'Open threads'); ql.forEach((f) => li(b, f.basename, f, 'quest')); hooks.filter((x) => !ql.some((f) => f.basename === x)).forEach((x) => li(b, x)); if (!ql.length && !hooks.length) none(b, 'No open threads.');
-      b = card('circle-help', 'What they wonder about'); questions.slice(0, 8).forEach((x) => li(b, x)); if (!questions.length) none(b, 'No open questions.');
-      b = card('eye', 'What the party knows'); for (const [f, k] of know) li(b, f.basename, f, k.join(' · ') || 'nothing yet');
+      b = card('compass', 'Open threads'); ql.forEach((f) => li(b, f.basename, f, 'quest')); hooks.filter((x) => !ql.some((f) => f.basename === x)).forEach((x) => li(b, x)); if (!ql.length && !hooks.length) none(b, 'No open threads.'); cut(b);
+      b = card('circle-help', 'What they wonder about'); questions.forEach((x) => li(b, x)); cut(b); if (!questions.length) none(b, 'No open questions.');
+      b = card('eye', 'What the party knows'); for (const [f, k] of know.sort((x, y) => y[0].stat.mtime - x[0].stat.mtime)) li(b, f.basename, f, k.join(' · ') || 'nothing yet'); cut(b);
       b = card('mail', 'Letters'); letters.forEach((f) => { const m = C.fm(f), st = F.letterState(m); li(b, f.basename, f, st === 'open' ? 'opened by ' + plain(m.opened_by) : st === 'sealed' ? 'sealed, waiting' : f.path.startsWith((C.privateRoot() || '\0') + '/') ? 'your draft – nobody else sees it' : 'draft in the shared folder – the others can read it'); }); if (!letters.length) none(b, 'None sent yet.');
       this.plugin.table.bar(box);
     };
@@ -3164,7 +3191,7 @@ class More {
     const p = this.plugin, B = (n, fn) => p.registerMarkdownCodeBlockProcessor('althas-' + n, (s, el, ctx) => fn.call(this, s, el, ctx));
     B('clocks', this.clocksBlock); B('board', this.boardBlock); B('bets', this.betsBlock); B('bonds', this.bondsBlock); B('journal', this.journalBlock); B('tarot', this.tarotBlock); B('dm', this.dmBlock);
     for (const k of ['board', 'bets', 'bonds']) p.registerMarkdownCodeBlockProcessor(`althas-${k}-data`, (s, el) => { h('div', 'am-databox', el, 'Saved automatically – change things above, not here.'); });
-    p.addCommand({ id: 'dm-cockpit', name: 'Open my DM cockpit (makes one if needed)', callback: () => this.makeCockpit().catch(console.error) });
+    p.addCommand({ id: 'dm-cockpit', name: 'DM: my cockpit', checkCallback: (chk) => { const ok = this.plugin.sync.isDm(); if (!chk && ok) this.makeCockpit().catch(console.error); return ok; } });
   }
 }
 const DM_NOTE = `---
@@ -3256,7 +3283,7 @@ class Table {
   }
   spawn(o) { return this.run(`spawnObjectJSON({json=${luaStr(JSON.stringify(o))}, position={math.random(-5,5), 4, math.random(-4,4)}})`); }
   async connect(on) {
-    this.plugin.settings.tts = on; await this.plugin.saveSettings(); if (on) this.listen(); else this.stop(); this.c.applyHeaders(false); new Notice(on ? 'Table connected. Notes now have a "send to table" button.' : 'Table disconnected.');
+    this.plugin.settings.tts = on; await this.plugin.saveSettings(); if (on) this.listen(); else this.stop(); this.c.applyHeaders(false); if (!on) new Notice('Table disconnected.'); else if (await this.run('return 1')) new Notice('Table connected. Notes now have a "send to table" button.');
     document.querySelectorAll('.alt-header').forEach((e) => { e.dataset.sig = ''; }); this.c.applyHeaders(false);
   }
   listen() {
@@ -3300,7 +3327,7 @@ class Table {
   }
   install() {
     const p = this.plugin; p.addCommand({ id: 'tts-connect', name: 'Table: connect / disconnect Tabletop Simulator', callback: () => this.connect(!this.on).catch(console.error) });
-    p.addCommand({ id: 'tts-box', name: 'Table: put the Althas box down', callback: () => this.box().catch(console.error) }); p.addCommand({ id: 'tts-banners', name: 'Table: update the burning banners', callback: () => this.banners().catch(console.error) });
+    p.addCommand({ id: 'tts-box', name: 'Table: put the Althas box down', checkCallback: (chk) => { if (!chk && this.on) this.box().catch(console.error); return this.on; } }); p.addCommand({ id: 'tts-banners', name: 'Table: update the burning banners', checkCallback: (chk) => { if (!chk && this.on) this.banners().catch(console.error); return this.on; } });
     p.addCommand({ id: 'tts-send', name: 'Table: send this note', checkCallback: (chk) => { const f = this.app.workspace.getActiveFile(), ok = f && this.on && ['npc', 'pc', 'location', 'nation', 'item', 'event', 'letter', 'lore'].includes((this.c.fm(f) || {}).type); if (!chk && ok) this.send(f).catch(console.error); return !!ok; } });
     p.registerMarkdownCodeBlockProcessor('althas-table', (s, el) => { this.bar(el); }); if (this.on) this.listen(); p.register(() => this.stop());
   }
@@ -3432,7 +3459,7 @@ class Frame {
     const root = this.c.privateRoot(); if (root === null) { new Notice('No private folder yet'); return; } if (!this.f.privateOf('nations').length) { const p = this.c.join(root, 'The five nations.md'); if (!this.app.vault.getAbstractFileByPath(p)) await this.app.vault.create(p, `---\ntype: nations\ntags:\n  - private\n  - dm\n---\n# The five nations\n\n\`\`\`althas-nations\n\`\`\`\n\n${this.table()}\n`); }
     if (!this.goals().length) await this.seed(); this.c.open('The five nations');
   }
-  install() { this.plugin.registerMarkdownCodeBlockProcessor('althas-nations', (s, el, ctx) => this.block(s, el, ctx)); this.plugin.addCommand({ id: 'dm-nations', name: 'DM: the goals of the five nations', callback: () => this.setup().catch(console.error) }); }
+  install() { this.plugin.registerMarkdownCodeBlockProcessor('althas-nations', (s, el, ctx) => this.block(s, el, ctx)); this.plugin.addCommand({ id: 'dm-nations', name: 'DM: the goals of the five nations', checkCallback: (chk) => { const ok = this.plugin.sync.isDm(); if (!chk && ok) this.setup().catch(console.error); return ok; } }); }
 }
 
 // ===================== Althas web: my own contacts drawn around me: ```althas-web =====================
@@ -3791,7 +3818,7 @@ class Briefs {
     const root = this.c.privateRoot(); if (root === null) { new Notice('No private folder yet'); return; } const p = this.c.join(root, 'Briefings.md');
     if (!this.app.vault.getAbstractFileByPath(p)) await this.app.vault.create(p, '---\ntype: dm-briefings\nbanner: "[[Council Banner.jpg]]"\ntags:\n  - private\n  - dm\ncssclasses:\n  - dashboard\n---\n# Briefings\n\n```althas-briefings\n```\n'); this.c.open(p);
   }
-  install() { this.plugin.registerMarkdownCodeBlockProcessor('althas-briefings', (s, el, ctx) => this.block(s, el, ctx)); this.plugin.addCommand({ id: 'dm-briefings', name: "DM: the players' briefings", callback: () => this.page().catch(console.error) }); }
+  install() { this.plugin.registerMarkdownCodeBlockProcessor('althas-briefings', (s, el, ctx) => this.block(s, el, ctx)); this.plugin.addCommand({ id: 'dm-briefings', name: "DM: the players' briefings", checkCallback: (chk) => { const ok = this.plugin.sync.isDm(); if (!chk && ok) this.page().catch(console.error); return ok; } }); }
 }
 
 // ===================== Althas tidy: what is new, quick note, slim sidebar =====================
@@ -4536,11 +4563,16 @@ class FormModal extends Modal {
     draw(); return () => { take(); return cur; };
   }
   foot(save, text, extra) {
-    const c = this.contentEl, err = h('div', 'ale-err', c), row = h('div', 'ale-foot', c); (extra || []).forEach(([t, fn, cls]) => { const b = h('button', cls || '', row, t); b.type = 'button'; b.onclick = fn; }); h('span', 'ale-gap', row); const no = h('button', '', row, 'Cancel'), ok = h('button', 'mod-cta', row, text || 'Save'); no.onclick = () => this.close();
-    const go = async () => { if (ok.disabled) return; ok.disabled = true; err.textContent = ''; try { if ((await save()) !== false) this.close(); } catch (e) { if (!(e instanceof Error) || e.name !== 'Error') console.error(e); err.textContent = e.message || 'That did not work.'; } ok.disabled = false; }; ok.onclick = go;
+    const c = this.contentEl, err = h('div', 'ale-err', c), row = h('div', 'ale-foot', c); (extra || []).forEach(([t, fn, cls]) => { const b = h('button', cls || '', row, t); b.type = 'button'; b.onclick = fn; }); h('span', 'ale-gap', row); const no = h('button', '', row, 'Cancel'), ok = h('button', 'mod-cta', row, text || 'Save'); no.onclick = () => { this.sure = true; this.close(); }; c.addEventListener('input', () => { this.typed = true; });
+    const go = async () => { if (ok.disabled) return; ok.disabled = true; err.textContent = ''; try { if ((await save()) !== false) { this.sure = this.saved = true; this.close(); } } catch (e) { if (!(e instanceof Error) || e.name !== 'Error') console.error(e); err.textContent = e.message || 'That did not work.'; } ok.disabled = false; }; ok.onclick = go;
     c.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || e.target.tagName === 'INPUT')) { e.preventDefault(); go(); } });
   }
-  onClose() { this.contentEl.innerHTML = ''; }
+  // Esc or a click beside the window must not throw away what somebody has typed
+  close() {
+    if (!this.typed || this.sure || !this.contentEl.isConnected) { super.close(); return; } if (this.asking) return; this.asking = true;
+    confirm(this.app, 'Close without saving?', 'What you typed here would be gone.', 'Close it').then((y) => { this.asking = false; if (y) { this.sure = true; this.close(); } });
+  }
+  onClose() { this.contentEl.innerHTML = ''; if (this.gone) this.gone(!!this.saved); }
 }
 
 class NoteModal extends FormModal {
@@ -4597,9 +4629,9 @@ class Edit {
   constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.f = plugin.features; }
   head(text) { const y = (text.match(/^---\n([\s\S]*?)\n---/) || [])[1]; try { return (y && obsidian.parseYaml(y)) || {}; } catch (e) { return {}; } }
   can(type) { return Object.prototype.hasOwnProperty.call(FORMS, type || ''); }
-  open(f, isNew) { new NoteModal(this, f, isNew).open(); }
+  open(f, isNew, gone) { const m = new NoteModal(this, f, isNew); m.gone = gone; m.open(); }
   // the note is there but Obsidian has not read its properties yet
-  async fresh(f) { for (let i = 0; i < 30 && !this.c.fm(f); i++) await new Promise((r) => setTimeout(r, 60)); if (this.can((this.c.fm(f) || {}).type)) this.open(f, true); }
+  async fresh(f, gone) { for (let i = 0; i < 30 && !this.c.fm(f); i++) await new Promise((r) => setTimeout(r, 60)); if (this.can((this.c.fm(f) || {}).type)) this.open(f, true, gone); }
   button(f, type, box) { if (!this.can(type)) return; const b = h('a', 'alt-edit-btn', box, '@pencil Edit'); b.title = 'Change this without the properties'; b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); this.open(f); }; }
   async setHolder(f, v) { await this.app.fileManager.processFrontMatter(f, (x) => { x.holder = v ? `[[${v}]]` : null; }); }
   holderMenu(f, e) {
@@ -4610,7 +4642,8 @@ class Edit {
   async newSession() {
     const S = this.c.sessions(), last = S[S.length - 1], n = last ? last.n + 1 : 1, num = String(n).padStart(2, '0'), shared = this.c.sharedRoot(); if (shared === null) { new Notice('Shared folder not found'); return; } const dir = last && last.f.parent ? last.f.parent.path : this.c.join(shared, '01 Sessions'); await this.c.ensureFolder(dir); const base = `Session ${num}`;
     let t = `---\ntype: session\nsession: ${n}\nfc-calendar: Althas\nfc-date: ${this.c.todayIngame() || ''}\nfc-category: sessions\nfc-display-name: Session ${n}\ndate: ${today()}\nlocation:\nnpcs: []\nquests: []\nsummary:\ntags:\n  - session\n---\n# ${base}\n\n`; if (last) t += `> [!quote]- Previously on… [[${last.f.basename}]]\n` + (last.fm.summary ? `> **${last.fm.summary}**\n>\n` : '') + `> ![[${last.f.basename}#Hooks & open threads]]\n\n`;
-    const f = await this.app.vault.create(this.c.uniquePath(dir, base), t + '## Recap\n- \n\n## What happened\n- \n\n## Loot / gold\n- \n\n## Hooks & open threads\n- \n'); await this.app.workspace.getLeaf(false).openFile(f); await this.fresh(f);
+    const f = await this.app.vault.create(this.c.uniquePath(dir, base), t + '## Recap\n- \n\n## What happened\n- \n\n## Loot / gold\n- \n\n## Hooks & open threads\n- \n'); const leaf = this.app.workspace.getLeaf(false), was = leaf.view && leaf.view.file; await leaf.openFile(f); const body = (x) => x.replace(/^---\n[\s\S]*?\n---\n/, ''), made = body(await this.app.vault.read(f));
+    await this.fresh(f, async (saved) => { if (saved || this.app.vault.getAbstractFileByPath(f.path) !== f || body(await this.app.vault.read(f)) !== made) return; if (was && leaf.view.file === f) await leaf.openFile(was); await this.app.vault.trash(f, false); }); // cancelled: no empty session is left behind
   }
   quotesFile(ctx) { return (ctx && this.app.vault.getAbstractFileByPath(ctx.sourcePath)) || this.c.files().find((f) => f.basename === 'Quotes') || null; }
   addQuote() { const f = this.quotesFile(); if (f) new QuoteModal(this, f).open(); else new Notice('No note called "Quotes" found.'); }

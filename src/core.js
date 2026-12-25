@@ -195,6 +195,7 @@ function setIco(el, name) {
 }
 function h(tag, cls, parent, text) {
   const e = document.createElement(tag);
+  if (tag === 'input') e.type = 'text'; // without it the theme leaves the field unstyled
   if (cls) e.className = cls;
   if (text !== undefined) {
     const m = typeof text === 'string' && text.match(/^@([a-z0-9-]+)(?:\s([\s\S]*))?$/);
@@ -368,7 +369,7 @@ class MapView extends MarkdownRenderChild {
       clearTimeout(this._reloadT);
       this._reloadT = setTimeout(() => (this.drag || this.draft || this.erasing || this.reveal || this.pinch) ? (this._pendingReload = true) : this.reload(), 120);
     }));
-    this._ro = new ResizeObserver(() => this.render());
+    this._ro = new ResizeObserver(() => { if (!this._fitted) { this.fit(); this.takeOver(); } else if (this._fitted === JSON.stringify(this.view)) this.fit(); else this.render(); }); // nobody has moved the map yet: keep it centred
     this._ro.observe(this.canvas);
   }
   onunload() {
@@ -421,19 +422,22 @@ class MapView extends MarkdownRenderChild {
     const auto = !this.cfg.height || this.cfg.height === 'auto';
     root.style.setProperty('--am-height', auto ? '640px' : this.cfg.height);
     if (auto && window.ResizeObserver) {
-      // map height follows the page: as tall as the image needs at this width, but never taller than ~80 % of the window
+      // map height follows the page: as tall as the image needs at this width, but never taller than the window
       const fit = () => {
         const w = root.clientWidth; if (!w || root.classList.contains('am-full')) return;
         const ratio = this.iw && this.ih ? this.ih / this.iw : 0.78;
-        const hgt = Math.round(Math.max(320, Math.min(w * ratio + 10, window.innerHeight * 0.8)));
+        const win = root.ownerDocument.defaultView || window, sc = root.closest('.markdown-preview-view, .cm-scroller'), box = root.getBoundingClientRect();
+        // near the top of a page the whole map fits into the window without scrolling
+        const top = sc ? box.top + sc.scrollTop : win.innerHeight, bar = this.tb0 ? this.tb0.offsetHeight : 54, room = win.innerHeight - top - bar - 44;
+        const hgt = Math.round(Math.max(320, Math.min(w * ratio + 10, room >= 360 ? room : win.innerHeight * 0.8)));
         root.style.setProperty('--am-height', hgt + 'px');
       };
-      const ro = new ResizeObserver(() => fit()); ro.observe(root); this._fitHeight = fit;
+      const ro = new ResizeObserver(() => fit()); ro.observe(root); this._fitHeight = fit; for (const ms of [250, 900]) setTimeout(() => { if (root.isConnected) { const z = root.closest('.markdown-preview-sizer, .cm-sizer'); if (z) ro.observe(z); fit(); } }, ms);
       this.register && this.register(() => ro.disconnect());
     }
     this.root = root;
 
-    const tb = h('div', 'am-toolbar', root);
+    const tb = this.tb0 = h('div', 'am-toolbar', root);
     const g1 = h('div', 'am-group', tb);
     this.toolBtns = {};
     for (const [id, icon, tip] of TOOLS) {
@@ -570,7 +574,7 @@ class MapView extends MarkdownRenderChild {
     const r = this.rect(); if (!this.iw || !r.width) return;
     const s = Math.min(r.width / this.iw, r.height / this.ih);
     this.view = { s, tx: (r.width - this.iw * s) / 2, ty: (r.height - this.ih * s) / 2 };
-    this.minS = s * 0.5; this.render();
+    this._fitted = JSON.stringify(this.view); this.minS = s * 0.5; this.render();
   }
   zoomAt(sx, sy, f) {
     const s2 = Math.max(this.minS || 0.05, Math.min(10, this.view.s * f));
@@ -1213,6 +1217,8 @@ class MapView extends MarkdownRenderChild {
 
     const lab = h('input', '', field(it.kind === 'text' ? 'Text' : 'Name')); lab.value = it.label || ''; lab.placeholder = 'e.g. Roseport, Ambush, Nysa';
     lab.oninput = deb(() => save({ label: lab.value }));
+    if (focusLabel) this._nameAt = Date.now(); // a new marker: type its name right away, also when the panel is drawn again after saving
+    if (Date.now() - (this._nameAt || 0) < 900 && !obsidian.Platform.isMobile) setTimeout(() => { if (lab.isConnected && !side.contains(document.activeElement)) lab.focus({ preventScroll: true }); }, 60);
     const desc = h('textarea', '', field('Notes')); desc.value = it.desc || ''; desc.rows = 3;
     desc.oninput = deb(() => save({ desc: desc.value }));
 

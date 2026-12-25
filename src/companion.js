@@ -61,6 +61,7 @@ const KINDS_NEW = {
   mynpc: { label: 'My notes on an NPC (private)', icon: 'user-round', priv: 'NPCs', fm: (n) => ({ type: 'npc-private', about: `[[${n}]]` }), body: '## What I know\n- \n\n## What I think of them\n- \n' },
   secret: { label: 'Secret (private)', icon: 'lock', priv: 'Secrets', fm: () => ({ type: 'secret', teaser: '', known_by: [] }), body: '- \n' },
 };
+const kindTitle = (k) => (k === 'mynpc' ? 'My notes on an NPC' : 'New ' + KINDS_NEW[k].label[0].toLowerCase() + KINDS_NEW[k].label.slice(1).replace(/ \((?:private|NPC|with date|fills up)\)/, ''));
 const yamlOf = (o) => Object.entries(o).map(([k, v]) => Array.isArray(v) ? (v.length ? `${k}:\n` + v.map((x) => `  - ${JSON.stringify(x)}`).join('\n') : `${k}: []`) : `${k}: ${v === '' ? '' : typeof v === 'string' && /[\[:#{}"']|^\s|\s$/.test(v) ? JSON.stringify(v) : v}`).join('\n');
 
 class KindModal extends Modal {
@@ -74,17 +75,22 @@ class KindModal extends Modal {
     const dwrap = c.createDiv({ cls: 'alt-kind-date' }); dwrap.hide && dwrap.hide(); dwrap.style.display = 'none';
     const dinp = dwrap.createEl('input', { type: 'text' }); dinp.placeholder = 'In-game date, e.g. 5-01-15'; dinp.value = date; const dlab = dwrap.createDiv({ cls: 'alt-finish-date' });
     dinp.oninput = () => { date = dinp.value; dlab.setText(fmtDay(date)); }; dlab.setText(fmtDay(date));
+    const pick = (k) => {
+      const K = KINDS_NEW[k]; if (!name.trim()) { new Notice('Give it a name first'); return; }
+      if (K.date && dayIdx(date) === null) { dwrap.style.display = ''; dinp.focus(); new Notice('When did it happen? e.g. 5-01-15'); return; }
+      this.done = true; this.close(); this.res({ kind: k, name: name.trim(), date });
+    };
+    if (o.only) { // the kind is already clear: a name is enough
+      if (KINDS_NEW[o.only].date) dwrap.style.display = ''; c.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); pick(o.only); } }));
+      const b = c.createDiv({ cls: 'am-modal-buttons' }).createEl('button', { cls: 'mod-cta', text: 'Create' }); b.onclick = () => pick(o.only); return;
+    }
     const grid = c.createDiv({ cls: 'alt-kind-grid' });
     const groups = [['Party (Shared)', Object.keys(KINDS_NEW).filter((k) => KINDS_NEW[k].shared)], ['Private (only you)', this.o.priv || Object.keys(KINDS_NEW).filter((k) => KINDS_NEW[k].priv)]];
     for (const [title, keys] of groups) {
       grid.createDiv({ cls: 'alt-kind-group', text: title });
       for (const k of keys) {
         const K = KINDS_NEW[k]; const b = grid.createEl('button', { cls: 'alt-kind-btn' }); setIco(b, K.icon); h('span', '', b, K.label.replace(' (private)', ''));
-        b.onclick = () => {
-          if (!name.trim()) { new Notice('Give it a name first'); return; }
-          if (K.date && dayIdx(date) === null) { dwrap.style.display = ''; dinp.focus(); new Notice('When did it happen? e.g. 5-01-15'); return; }
-          this.done = true; this.close(); this.res({ kind: k, name: name.trim(), date });
-        };
+        b.onclick = () => pick(k);
       }
     }
     if (o.allowPlain) { const p = c.createEl('button', { cls: 'alt-kind-plain', text: 'Just a normal note' }); p.onclick = () => { this.done = true; this.close(); this.res({ kind: null }); }; }
@@ -193,17 +199,19 @@ class Companion {
       }
       const hosts = [...v.containerEl.querySelectorAll('.cm-sizer, .markdown-preview-sizer')];
       for (const host of hosts) {
-        const old = host.querySelector(':scope > .alt-header, :scope > .mod-header > .alt-header');
+        const all = this.headersIn(host), old = all.find((e) => e.dataset.sig === sig) || all[0]; all.forEach((e) => { if (e !== old) e.remove(); }); // never two
         if (!type) { host._altHd = null; if (old) old.remove(); continue; }
         if (old && old.dataset.sig === sig) continue;
-        if (onlyMissing && old) continue;
-        const hd = this.buildHeader(f, fm || {}, type, title); hd.dataset.sig = sig; host._altHd = hd; host._altFor = f.path;
+        if (onlyMissing && old && old.dataset.path === f.path) continue;
+        const hd = this.buildHeader(f, fm || {}, type, title); hd.dataset.sig = sig; hd.dataset.path = f.path; host._altHd = hd; host._altFor = f.path;
         if (old) old.replaceWith(hd); else this.placeHeader(host, hd);
         this.keepHeader(host, v);
       }
     });
   }
+  headersIn(host) { return [...host.querySelectorAll(':scope > .alt-header, :scope > .mod-header > .alt-header')]; }
   placeHeader(host, hd) {
+    this.headersIn(host).forEach((e) => { if (e !== hd) e.remove(); });
     // reading view: inside Obsidian's own note header, which survives every redraw
     const own = host.matches('.markdown-preview-sizer') && host.querySelector(':scope > .mod-header'); if (own) { own.append(hd); return; }
     const inl = host.querySelector(':scope > .inline-title') || host.querySelector(':scope > .mod-header');
@@ -530,7 +538,7 @@ class Companion {
     return f;
   }
   async quickNew(kind) {
-    const r = await new KindModal(this.app, { priv: this.privKinds(), title: kind ? 'New ' + KINDS_NEW[kind].label.toLowerCase() : 'Create something new', date: this.todayIngame() }).ask();
+    const r = await new KindModal(this.app, { priv: this.privKinds(), title: kind ? kindTitle(kind) : 'Create something new', only: kind, date: this.todayIngame() }).ask();
     if (!r || !r.kind) return;
     const f = await this.createKind(kind || r.kind, r.name, r.date); if (f) await this.plugin.edit.fresh(f);
   }
@@ -835,9 +843,14 @@ class Companion {
     p.registerMarkdownCodeBlockProcessor('althas-nav', (src, el, ctx) => this.navBlock(src, el, ctx));
     p.registerMarkdownCodeBlockProcessor('althas-actions', (src, el) => this.actionsBlock(src, el));
     p.addCommand({ id: 'new-thing', name: 'Create something new (person, place, quest, rumor …)', callback: () => this.quickNew() });
-    for (const k of Object.keys(KINDS_NEW)) p.addCommand({ id: 'new-' + k, name: 'New ' + KINDS_NEW[k].label.toLowerCase(), callback: () => this.quickNew(k) });
+    for (const k of Object.keys(KINDS_NEW)) p.addCommand({ id: 'new-' + k, name: kindTitle(k), checkCallback: (chk) => { const ok = !KINDS_NEW[k].priv || (this.privateRoot() !== null && this.privKinds().includes(k)); if (!chk && ok) this.quickNew(k); return ok; } });
     p.addRibbonIcon('plus-circle', 'Althas: create something new', () => this.quickNew());
     p.registerMarkdownPostProcessor((el) => { this.cardIcons(el); setTimeout(() => this.cardIcons(el), 50); });
+    // a nation's relations already stand in its header, so the list in the note is only there for the website and for editing
+    p.registerMarkdownPostProcessor((el, ctx) => {
+      if (this.s.headers === false || (ctx.frontmatter || {}).type !== 'nation') return; const h2 = el.querySelector(':scope > h2'), ul = el.querySelector(':scope > ul');
+      if ((h2 && /^relationships$/i.test(h2.textContent.trim())) || (ul && [...ul.children].every((li) => /^(allied|friendly|unfriendly|enemies|nemeses) \(/i.test(li.textContent.trim())))) el.addClass('alt-twice');
+    });
     p.addCommand({ id: 'toggle-properties', name: 'Show / hide properties', callback: () => this.toggleProps() });
     p.addCommand({ id: 'fill-properties', name: 'Fill properties from links now', callback: () => this.autoProps() });
     p.addCommand({ id: 'start-live-notes', name: 'Start live notes for tonight', callback: () => this.startLive() });

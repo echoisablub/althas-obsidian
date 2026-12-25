@@ -1,5 +1,14 @@
 # What is new
 
+## 1.16.0
+- The start page needs far less of your computer: the burning banners are cheaper to draw and rest while you use another program.
+- Page headers can no longer show up twice, or stay behind from the page before.
+- The map always opens as a whole and fits into the window. A new marker's name can be typed right away.
+- New person, place, quest ...: only the name is asked. Enter creates it.
+- Forms ask before they throw away what you typed. A cancelled session leaves no empty note.
+- DM commands are only there for the DM.
+- Easier to read: labels on bright pictures, the travel journal, lists and cards on the phone.
+
 ## 1.15.7
 - Every moodboard has a mixtape: Add a song, paste a link, done. Change or remove a song with the pencil.
 - Something you take back within a few seconds (a checkbox, a song) stays taken back.

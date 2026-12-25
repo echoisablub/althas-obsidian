@@ -41,5 +41,5 @@ class Briefs {
     const root = this.c.privateRoot(); if (root === null) { new Notice('No private folder yet'); return; } const p = this.c.join(root, 'Briefings.md');
     if (!this.app.vault.getAbstractFileByPath(p)) await this.app.vault.create(p, '---\ntype: dm-briefings\nbanner: "[[Council Banner.jpg]]"\ntags:\n  - private\n  - dm\ncssclasses:\n  - dashboard\n---\n# Briefings\n\n```althas-briefings\n```\n'); this.c.open(p);
   }
-  install() { this.plugin.registerMarkdownCodeBlockProcessor('althas-briefings', (s, el, ctx) => this.block(s, el, ctx)); this.plugin.addCommand({ id: 'dm-briefings', name: "DM: the players' briefings", callback: () => this.page().catch(console.error) }); }
+  install() { this.plugin.registerMarkdownCodeBlockProcessor('althas-briefings', (s, el, ctx) => this.block(s, el, ctx)); this.plugin.addCommand({ id: 'dm-briefings', name: "DM: the players' briefings", checkCallback: (chk) => { const ok = this.plugin.sync.isDm(); if (!chk && ok) this.page().catch(console.error); return ok; } }); }
 }

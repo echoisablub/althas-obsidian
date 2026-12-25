@@ -56,7 +56,7 @@ class Table {
   }
   spawn(o) { return this.run(`spawnObjectJSON({json=${luaStr(JSON.stringify(o))}, position={math.random(-5,5), 4, math.random(-4,4)}})`); }
   async connect(on) {
-    this.plugin.settings.tts = on; await this.plugin.saveSettings(); if (on) this.listen(); else this.stop(); this.c.applyHeaders(false); new Notice(on ? 'Table connected. Notes now have a "send to table" button.' : 'Table disconnected.');
+    this.plugin.settings.tts = on; await this.plugin.saveSettings(); if (on) this.listen(); else this.stop(); this.c.applyHeaders(false); if (!on) new Notice('Table disconnected.'); else if (await this.run('return 1')) new Notice('Table connected. Notes now have a "send to table" button.');
     document.querySelectorAll('.alt-header').forEach((e) => { e.dataset.sig = ''; }); this.c.applyHeaders(false);
   }
   listen() {
@@ -100,7 +100,7 @@ class Table {
   }
   install() {
     const p = this.plugin; p.addCommand({ id: 'tts-connect', name: 'Table: connect / disconnect Tabletop Simulator', callback: () => this.connect(!this.on).catch(console.error) });
-    p.addCommand({ id: 'tts-box', name: 'Table: put the Althas box down', callback: () => this.box().catch(console.error) }); p.addCommand({ id: 'tts-banners', name: 'Table: update the burning banners', callback: () => this.banners().catch(console.error) });
+    p.addCommand({ id: 'tts-box', name: 'Table: put the Althas box down', checkCallback: (chk) => { if (!chk && this.on) this.box().catch(console.error); return this.on; } }); p.addCommand({ id: 'tts-banners', name: 'Table: update the burning banners', checkCallback: (chk) => { if (!chk && this.on) this.banners().catch(console.error); return this.on; } });
     p.addCommand({ id: 'tts-send', name: 'Table: send this note', checkCallback: (chk) => { const f = this.app.workspace.getActiveFile(), ok = f && this.on && ['npc', 'pc', 'location', 'nation', 'item', 'event', 'letter', 'lore'].includes((this.c.fm(f) || {}).type); if (!chk && ok) this.send(f).catch(console.error); return !!ok; } });
     p.registerMarkdownCodeBlockProcessor('althas-table', (s, el) => { this.bar(el); }); if (this.on) this.listen(); p.register(() => this.stop());
   }

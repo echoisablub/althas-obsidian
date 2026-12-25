@@ -57,5 +57,5 @@ class Frame {
     const root = this.c.privateRoot(); if (root === null) { new Notice('No private folder yet'); return; } if (!this.f.privateOf('nations').length) { const p = this.c.join(root, 'The five nations.md'); if (!this.app.vault.getAbstractFileByPath(p)) await this.app.vault.create(p, `---\ntype: nations\ntags:\n  - private\n  - dm\n---\n# The five nations\n\n\`\`\`althas-nations\n\`\`\`\n\n${this.table()}\n`); }
     if (!this.goals().length) await this.seed(); this.c.open('The five nations');
   }
-  install() { this.plugin.registerMarkdownCodeBlockProcessor('althas-nations', (s, el, ctx) => this.block(s, el, ctx)); this.plugin.addCommand({ id: 'dm-nations', name: 'DM: the goals of the five nations', callback: () => this.setup().catch(console.error) }); }
+  install() { this.plugin.registerMarkdownCodeBlockProcessor('althas-nations', (s, el, ctx) => this.block(s, el, ctx)); this.plugin.addCommand({ id: 'dm-nations', name: 'DM: the goals of the five nations', checkCallback: (chk) => { const ok = this.plugin.sync.isDm(); if (!chk && ok) this.setup().catch(console.error); return ok; } }); }
 }

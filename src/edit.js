@@ -66,11 +66,16 @@ class FormModal extends Modal {
     draw(); return () => { take(); return cur; };
   }
   foot(save, text, extra) {
-    const c = this.contentEl, err = h('div', 'ale-err', c), row = h('div', 'ale-foot', c); (extra || []).forEach(([t, fn, cls]) => { const b = h('button', cls || '', row, t); b.type = 'button'; b.onclick = fn; }); h('span', 'ale-gap', row); const no = h('button', '', row, 'Cancel'), ok = h('button', 'mod-cta', row, text || 'Save'); no.onclick = () => this.close();
-    const go = async () => { if (ok.disabled) return; ok.disabled = true; err.textContent = ''; try { if ((await save()) !== false) this.close(); } catch (e) { if (!(e instanceof Error) || e.name !== 'Error') console.error(e); err.textContent = e.message || 'That did not work.'; } ok.disabled = false; }; ok.onclick = go;
+    const c = this.contentEl, err = h('div', 'ale-err', c), row = h('div', 'ale-foot', c); (extra || []).forEach(([t, fn, cls]) => { const b = h('button', cls || '', row, t); b.type = 'button'; b.onclick = fn; }); h('span', 'ale-gap', row); const no = h('button', '', row, 'Cancel'), ok = h('button', 'mod-cta', row, text || 'Save'); no.onclick = () => { this.sure = true; this.close(); }; c.addEventListener('input', () => { this.typed = true; });
+    const go = async () => { if (ok.disabled) return; ok.disabled = true; err.textContent = ''; try { if ((await save()) !== false) { this.sure = this.saved = true; this.close(); } } catch (e) { if (!(e instanceof Error) || e.name !== 'Error') console.error(e); err.textContent = e.message || 'That did not work.'; } ok.disabled = false; }; ok.onclick = go;
     c.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || e.target.tagName === 'INPUT')) { e.preventDefault(); go(); } });
   }
-  onClose() { this.contentEl.innerHTML = ''; }
+  // Esc or a click beside the window must not throw away what somebody has typed
+  close() {
+    if (!this.typed || this.sure || !this.contentEl.isConnected) { super.close(); return; } if (this.asking) return; this.asking = true;
+    confirm(this.app, 'Close without saving?', 'What you typed here would be gone.', 'Close it').then((y) => { this.asking = false; if (y) { this.sure = true; this.close(); } });
+  }
+  onClose() { this.contentEl.innerHTML = ''; if (this.gone) this.gone(!!this.saved); }
 }
 
 class NoteModal extends FormModal {
@@ -127,9 +132,9 @@ class Edit {
   constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.f = plugin.features; }
   head(text) { const y = (text.match(/^---\n([\s\S]*?)\n---/) || [])[1]; try { return (y && obsidian.parseYaml(y)) || {}; } catch (e) { return {}; } }
   can(type) { return Object.prototype.hasOwnProperty.call(FORMS, type || ''); }
-  open(f, isNew) { new NoteModal(this, f, isNew).open(); }
+  open(f, isNew, gone) { const m = new NoteModal(this, f, isNew); m.gone = gone; m.open(); }
   // the note is there but Obsidian has not read its properties yet
-  async fresh(f) { for (let i = 0; i < 30 && !this.c.fm(f); i++) await new Promise((r) => setTimeout(r, 60)); if (this.can((this.c.fm(f) || {}).type)) this.open(f, true); }
+  async fresh(f, gone) { for (let i = 0; i < 30 && !this.c.fm(f); i++) await new Promise((r) => setTimeout(r, 60)); if (this.can((this.c.fm(f) || {}).type)) this.open(f, true, gone); }
   button(f, type, box) { if (!this.can(type)) return; const b = h('a', 'alt-edit-btn', box, '@pencil Edit'); b.title = 'Change this without the properties'; b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); this.open(f); }; }
   async setHolder(f, v) { await this.app.fileManager.processFrontMatter(f, (x) => { x.holder = v ? `[[${v}]]` : null; }); }
   holderMenu(f, e) {
@@ -140,7 +145,8 @@ class Edit {
   async newSession() {
     const S = this.c.sessions(), last = S[S.length - 1], n = last ? last.n + 1 : 1, num = String(n).padStart(2, '0'), shared = this.c.sharedRoot(); if (shared === null) { new Notice('Shared folder not found'); return; } const dir = last && last.f.parent ? last.f.parent.path : this.c.join(shared, '01 Sessions'); await this.c.ensureFolder(dir); const base = `Session ${num}`;
     let t = `---\ntype: session\nsession: ${n}\nfc-calendar: Althas\nfc-date: ${this.c.todayIngame() || ''}\nfc-category: sessions\nfc-display-name: Session ${n}\ndate: ${today()}\nlocation:\nnpcs: []\nquests: []\nsummary:\ntags:\n  - session\n---\n# ${base}\n\n`; if (last) t += `> [!quote]- Previously on… [[${last.f.basename}]]\n` + (last.fm.summary ? `> **${last.fm.summary}**\n>\n` : '') + `> ![[${last.f.basename}#Hooks & open threads]]\n\n`;
-    const f = await this.app.vault.create(this.c.uniquePath(dir, base), t + '## Recap\n- \n\n## What happened\n- \n\n## Loot / gold\n- \n\n## Hooks & open threads\n- \n'); await this.app.workspace.getLeaf(false).openFile(f); await this.fresh(f);
+    const f = await this.app.vault.create(this.c.uniquePath(dir, base), t + '## Recap\n- \n\n## What happened\n- \n\n## Loot / gold\n- \n\n## Hooks & open threads\n- \n'); const leaf = this.app.workspace.getLeaf(false), was = leaf.view && leaf.view.file; await leaf.openFile(f); const body = (x) => x.replace(/^---\n[\s\S]*?\n---\n/, ''), made = body(await this.app.vault.read(f));
+    await this.fresh(f, async (saved) => { if (saved || this.app.vault.getAbstractFileByPath(f.path) !== f || body(await this.app.vault.read(f)) !== made) return; if (was && leaf.view.file === f) await leaf.openFile(was); await this.app.vault.trash(f, false); }); // cancelled: no empty session is left behind
   }
   quotesFile(ctx) { return (ctx && this.app.vault.getAbstractFileByPath(ctx.sourcePath)) || this.c.files().find((f) => f.basename === 'Quotes') || null; }
   addQuote() { const f = this.quotesFile(); if (f) new QuoteModal(this, f).open(); else new Notice('No note called "Quotes" found.'); }

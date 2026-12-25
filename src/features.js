@@ -20,19 +20,17 @@ class Features {
   constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; }
   get s() { return this.plugin.settings; }
   // ---------- small helpers ----------
-  // draws only while the element is on screen, stops for good once it is removed
+  // draws only while the element is on screen and Obsidian is the window in use, stops for good once it is removed
   loop(node, fps, draw) {
-    const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let seen = false, last = 0, born = performance.now(), ever = false;
-    const io = new IntersectionObserver((es) => { const was = seen; seen = es[es.length - 1].isIntersecting; if (seen && !was) requestAnimationFrame(tick); });
+    const win = node.win || window, still = win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches, born = performance.now();
+    let seen = false, on = false, ever = false;
+    const end = () => { io.disconnect(); win.removeEventListener('focus', go); }, gone = () => this.dead || this.plugin._gone || (!node.isConnected && (ever || performance.now() - born > 8000));
     const tick = (t) => {
-      if (this.dead || (!node.isConnected && (ever || t - born > 8000))) { io.disconnect(); return; }
-      if (node.isConnected) ever = true;
-      if (!seen) return;
-      if (t - last >= 1000 / fps) { last = t; draw(t); }
-      if (!still) requestAnimationFrame(tick);
+      on = false; if (gone()) { end(); return; } if (node.isConnected) ever = true; if (!seen) return;
+      draw(t); if (!still && node.ownerDocument.hasFocus()) { on = true; win.setTimeout(() => win.requestAnimationFrame(tick), 1000 / fps - 6); }
     };
-    io.observe(node);
+    const go = () => { if (gone()) { end(); return; } if (seen && !on) { on = true; win.requestAnimationFrame(tick); } };
+    const io = new IntersectionObserver((es) => { seen = es[es.length - 1].isIntersecting; go(); }); io.observe(node); win.addEventListener('focus', go);
   }
   image(src, cb) { if (!src) return null; const im = new Image(); im.onload = () => cb && cb(im); im.src = src; return im; }
   sharedOf(type) { const r = this.c.sharedRoot(); if (r === null) return []; return this.c.files().filter((f) => f.path.startsWith(r + '/') && !this.c.isTemplate(f) && !/99 System\//.test(f.path) && (this.c.fm(f) || {}).type === type); }
@@ -110,7 +108,7 @@ class Features {
   }
   burn(cv, src, color, t, seed) {
     const Q = 2, W = cv.width / Q, H = cv.height / Q, g = cv.getContext('2d'), rnd = seeded(seed); g.scale(Q, Q);
-    const flag = document.createElement('canvas'); flag.width = W * Q; flag.height = H * Q; flag.getContext('2d').scale(Q, Q);
+    const flag = document.createElement('canvas'); flag.width = W * Q; flag.height = H * Q; flag.getContext('2d').scale(Q, Q); const cloth = document.createElement('canvas'); cloth.width = flag.width; cloth.height = flag.height;
     // jagged edge the fire has eaten into the cloth
     const n = 31, jag = Array.from({ length: n }, () => rnd()), edgeAt = (x) => { const p = (x / W) * (n - 1), i = Math.min(n - 2, Math.floor(p)), k = p - i; return jag[i] * (1 - k) + jag[i + 1] * k; };
     const eaten = t <= 0 ? 0 : 14 + t * 13, edge = [];
@@ -127,26 +125,35 @@ class Features {
       if (t > 0) for (let x = 0; x <= W; x += 2) { const y = edge[x], c = f.createLinearGradient(0, y - 34, 0, y); c.addColorStop(0, 'rgba(12,6,4,0)'); c.addColorStop(1, 'rgba(12,6,4,.95)'); f.fillStyle = c; f.fillRect(x, y - 34, 2, 35); }
       f.restore();
       f.fillStyle = '#6b4a2c'; f.fillRect(0, 3, W, 7); f.fillStyle = '#d9b36c'; f.beginPath(); f.arc(4, 6.5, 4, 0, 7); f.arc(W - 4, 6.5, 4, 0, 7); f.fill();
+      const c = cloth.getContext('2d'); c.clearRect(0, 0, cloth.width, cloth.height); c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = 12; c.shadowOffsetY = 8; c.drawImage(flag, 0, 0); // the shadow is painted once, not on every frame
     };
     paint(null);
     const fw = 50, fh = 79, heat = new Float32Array(fw * fh), fire = document.createElement('canvas'); fire.width = fw; fire.height = fh; const fg = fire.getContext('2d'), px = fg.createImageData(fw, fh);
-    const cool = 0.16 - t * 0.0085; let sparks = [];
+    const glow = document.createElement('canvas'); glow.width = 10; glow.height = 16; const gg = glow.getContext('2d'), col = Array.from({ length: fw }, (_, x) => edge[Math.round((x / fw) * W)] / 3);
+    const cool = 0.16 - t * 0.0085, top = Math.max(0, Math.floor(Math.min(...col)) - 16); let sparks = [];
+    const step = () => {
+      for (let x = 0; x < fw; x++) { const ey = Math.min(fh - 1, Math.round(col[x])); const on = x > 2 && x < fw - 3 && Math.random() < 0.35 + t * 0.065; const k = ey * fw + x, seed = heat[k] * 0.6 + 0.4 * (on ? 1.15 : 0.35); for (let y = ey - 1; y < fh; y++) heat[y * fw + x] = x < 2 || x > fw - 3 ? 0 : Math.min(1, seed); }
+      for (let y = 0; y < fh - 1; y++) for (let x = 0; x < fw; x++) { const v = heat[(y + 1) * fw + Math.max(0, Math.min(fw - 1, x + Math.floor(Math.random() * 3) - 1))]; if (v > 0 || heat[y * fw + x] > 0) { const ey = col[x]; if (y < Math.round(ey) - 1) heat[y * fw + x] = Math.max(0, v - Math.random() * cool); } }
+    };
     const draw = (time) => {
       g.clearRect(0, 0, W, H);
       const sway = Math.sin(time / 1500 + jag[0] * 6) * 1.6;
-      for (let y = 0; y < H; y += 4) g.drawImage(flag, 0, y * Q, W * Q, 4 * Q, Math.sin(time / 700 + y / 38) * 1.5 * (y / H) + sway * (y / H), y, W, 4);
+      for (let y = 0; y < H; y += 4) g.drawImage(cloth, 0, y * Q, W * Q, 4 * Q, Math.sin(time / 700 + y / 38) * 1.5 * (y / H) + sway * (y / H), y, W, 4);
       if (t <= 0) return;
-      for (let x = 0; x < fw; x++) { const ey = Math.min(fh - 1, Math.round(edge[Math.round((x / fw) * W)] / 3)); const on = x > 2 && x < fw - 3 && Math.random() < 0.35 + t * 0.065; const k = ey * fw + x, seed = heat[k] * 0.6 + 0.4 * (on ? 1.15 : 0.35); for (let y = ey - 1; y < fh; y++) heat[y * fw + x] = x < 2 || x > fw - 3 ? 0 : Math.min(1, seed); }
-      for (let y = 0; y < fh - 1; y++) for (let x = 0; x < fw; x++) { const v = heat[(y + 1) * fw + Math.max(0, Math.min(fw - 1, x + Math.floor(Math.random() * 3) - 1))]; if (v > 0 || heat[y * fw + x] > 0) { const ey = edge[Math.round((x / fw) * W)] / 3; if (y < Math.round(ey) - 1) heat[y * fw + x] = Math.max(0, v - Math.random() * cool); } }
-      for (let i = 0; i < fw * fh; i++) { const v = i / fw > edge[Math.round(((i % fw) / fw) * W)] / 3 + 1.5 ? 0 : heat[i], j = i * 4; px.data[j] = Math.min(255, 330 * v); px.data[j + 1] = 188 * v * v; px.data[j + 2] = 62 * v * v * v * v; px.data[j + 3] = v < 0.12 ? 0 : Math.min(225, 300 * (v - 0.1)); }
-      fg.putImageData(px, 0, 0); g.save(); g.globalCompositeOperation = 'lighter'; g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.filter = 'blur(3.2px)'; g.drawImage(fire, 0, 0, W, fh * 3); g.filter = 'blur(18px)'; g.globalAlpha = 0.32; g.drawImage(fire, 0, -4, W, fh * 3); g.filter = 'none'; g.globalAlpha = 1;
+      step();
+      for (let y = 0; y < fh; y++) for (let x = 0; x < fw; x++) { // softened here on the small picture, far cheaper than a blur on the big one
+        const i = y * fw + x; let v = 0; const m = Math.min(1, col[x] + 2.4 - y); if (m > 0) { const l = x ? i - 1 : i, q = x < fw - 1 ? i + 1 : i, u = y ? -fw : 0, d = y < fh - 1 ? fw : 0; v = (heat[i] * 4 + (heat[l] + heat[q] + heat[i + u] + heat[i + d]) * 2 + heat[l + u] + heat[q + u] + heat[l + d] + heat[q + d]) / 16 * m; }
+        const j = i * 4; px.data[j] = Math.min(255, 330 * v); px.data[j + 1] = 188 * v * v; px.data[j + 2] = 62 * v * v * v * v; px.data[j + 3] = v < 0.1 ? 0 : Math.min(225, 300 * (v - 0.1));
+      }
+      fg.putImageData(px, 0, 0); gg.clearRect(0, 0, 10, 16); gg.drawImage(fire, 0, 0, 10, 16); fg.globalCompositeOperation = 'lighter'; fg.globalAlpha = 0.3; fg.drawImage(glow, 0, -1, fw, fh); fg.globalAlpha = 1; fg.globalCompositeOperation = 'source-over';
+      g.save(); g.globalCompositeOperation = 'lighter'; g.drawImage(fire, 0, top, fw, fh - top, 0, top * 3, W, (fh - top) * 3); // only the part that burns
       if (Math.random() < t * 0.05) { const x = 12 + Math.random() * (W - 24); sparks.push({ x, y: edge[Math.round(x)], v: 0.8 + Math.random() * 1.6, l: 1 }); }
       sparks = sparks.filter((q) => q.l > 0); for (const q of sparks) { q.y -= q.v; q.x += Math.sin(q.y / 9) * 0.5; q.l -= 0.014; g.fillStyle = `rgba(255,${150 + 80 * q.l | 0},80,${q.l})`; g.fillRect(q.x, q.y, 1.8, 1.8); }
       g.restore();
     };
     this.image(src, (im) => { paint(im); draw(performance.now()); });
-    for (let i = 0; i < 26; i++) draw(i * 40);
-    this.loop(cv, 22, draw);
+    if (t > 0) for (let i = 0; i < 26; i++) step(); draw(0);
+    this.loop(cv, 18, draw);
   }
 
   // ---------- 2. "Previously on ..." ----------
@@ -237,7 +244,8 @@ class Features {
       const cols = h('div', 'alf-cols', box); const img = this.c.bannerFor(S.f, fm, 'session'); if (img) { const p = h('div', 'alf-photo', cols); p.style.backgroundImage = `url("${img}")`; }
       const art = (hdl, body, cls) => { const a = h('div', 'alf-art ' + (cls || ''), cols); h('div', 'alf-art-h', a, hdl); (Array.isArray(body) ? body : [body]).forEach((b) => h('p', '', a, b)); return a; };
       const news = this.bullets(text, /what happened|passiert|political shifts/i);
-      news.slice(0, 6).forEach((n) => { const cut = n.split(/\s[–—-]\s|[:;,.!?]\s?|\s(?:and|but|before|after|because|while|when|until|und|aber|weil|bevor|nachdem)\s/)[0]; if (cut.length < n.length - 3 && cut.split(' ').length > 1 && cut.split(' ').length < 11) art(cut[0].toUpperCase() + cut.slice(1), n); else art('In brief', n); });
+      const brief = [];
+      news.slice(0, 6).forEach((n) => { const cut = n.split(/\s[–—-]\s|[:;,.!?]\s?|\s(?:and|but|before|after|because|while|when|until|und|aber|weil|bevor|nachdem)\s/)[0]; if (cut.length < n.length - 3 && cut.split(' ').length > 1 && cut.split(' ').length < 11) art(cut[0].toUpperCase() + cut.slice(1), n); else brief.push(n); }); if (brief.length) art('In brief', brief);
       const nat = this.nations().filter((f) => this.tension(f).set).map((f) => `${f.basename}: ${tensionWord(this.tension(f).t)}`); if (at === sess.length - 1 && nat.length) art('The state of the banners', nat);
       const miss = this.sharedOf('npc').filter((f) => /missing/i.test((this.c.fm(f) || {}).status || '')); if (miss.length && at === sess.length - 1) miss.slice(0, 2).forEach((f) => art('Have you seen this person?', `${f.basename}${this.c.fm(f).role ? ', ' + plain(this.c.fm(f).role).replace(/^./, (x) => x.toLowerCase()) : ''}. Word to the editor, discretion assured.`, 'is-boxed'));
       const people = [...asList(fm.npcs).map((x) => (linkText(x) || {}).alias).filter(Boolean), ...this.sharedOf('pc').map((f) => f.basename)], who = () => pick(people.length ? people : ['a certain broker']), land = () => pick(this.nations().map((f) => f.basename).concat(this.nations().length ? [] : ['Armada']));
