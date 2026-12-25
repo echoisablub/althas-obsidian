@@ -141,21 +141,28 @@ class Companion {
   initHeaders() {
     const p = this.plugin;
     const refresh = () => this.queueHeaders();
-    p.registerEvent(this.app.workspace.on('layout-change', refresh));
-    p.registerEvent(this.app.workspace.on('active-leaf-change', refresh));
-    p.registerEvent(this.app.workspace.on('file-open', (f) => { refresh(); this.readingView(f).catch(console.error); }));
+    p.registerEvent(this.app.workspace.on('layout-change', () => { refresh(); this.readingAll(); })); this.app.workspace.onLayoutReady(() => this.readingAll());
+    p.registerEvent(this.app.workspace.on('active-leaf-change', () => { refresh(); this.readingAll(); }));
+    p.registerEvent(this.app.workspace.on('file-open', () => { refresh(); this.readingAll(); }));
     p.registerEvent(this.app.metadataCache.on('changed', refresh));
     p.registerInterval(window.setInterval(() => { this.applyHeaders(true); this.cardIcons(document.body); }, 1500));
     p.register(() => document.querySelectorAll('.alt-header').forEach((e) => e.remove()));
     refresh();
   }
-  // finished pages (dashboards, map, chronicle, guides) open in reading view, so nobody sees raw code; the pencil still switches to editing
-  async readingView(f) {
-    if (!f || f.extension !== 'md' || this.s.readPages === false) return; const v = this.app.workspace.getActiveViewOfType && this.app.workspace.getActiveViewOfType(obsidian.MarkdownView); if (!v || v.file !== f || !v.leaf) return;
-    const fm = this.fm(f) || {}, page = !this.isTemplate(f) && (asList(fm.cssclasses).includes('dashboard') || fm.chronicle || ['wiki-home', 'readme', 'setup', 'credits'].includes(fm.type)), leaf = v.leaf, st = leaf.getViewState(), mode = st.state && st.state.mode;
-    const to = page && mode === 'source' ? 'preview' : !page && leaf._altRead && mode === 'preview' ? 'source' : null; leaf._altRead = page ? leaf._altRead || to === 'preview' : false; if (!to) return;
-    st.state.mode = to; await leaf.setViewState(st, { focus: true });
+  // Pages that draw themselves (home, map, cards, tables, sheets) open in reading view, so nobody sees raw code. Notes you write in stay as they are.
+  // It happens once per visit: after a click on the pencil the page stays in editing until another note is opened in that tab.
+  async isPage(f) {
+    if (this.isTemplate(f)) return false; const t = await this.app.vault.cachedRead(f), y = (t.match(/^---\n([\s\S]*?)\n---/) || [])[1] || '', type = (y.match(/^type:\s*"?([\w-]+)/m) || [])[1] || '';
+    if (type === 'live') return false; if (['home', 'home-dm', 'wiki-home', 'readme', 'setup', 'credits', 'moodboard', 'briefing'].includes(type) || /^\s*-\s*"?dashboard"?\s*$/m.test(y) || /^cssclasses:.*\bdashboard\b/m.test(y) || /^chronicle:\s*\S/m.test(y)) return true;
+    return /^(?:> ?)*```(?:althas-|daggerforge-|base\b|js-engine|dataview|campaign-quote)/m.test(t) || /^(?:> ?)+\[!grid\]/m.test(t) || /<iframe\s/.test(t);
   }
+  async readingLeaf(leaf) {
+    const v = leaf && leaf.view, f = v && v.getViewType && v.getViewType() === 'markdown' && v.file; if (!f || f.extension !== 'md' || this.s.readPages === false || leaf._altPath === f.path) return; leaf._altPath = f.path;
+    const page = await this.isPage(f); if (leaf.view !== v || v.file !== f) { if (leaf._altPath === f.path) leaf._altPath = null; return; } const st = leaf.getViewState(), mode = st.state && st.state.mode;
+    const to = page && mode === 'source' ? 'preview' : !page && leaf._altRead && mode === 'preview' ? 'source' : null; leaf._altRead = page ? leaf._altRead || to === 'preview' : false; if (!to) return;
+    st.state.mode = to; await leaf.setViewState(st, { focus: leaf === this.app.workspace.activeLeaf });
+  }
+  readingAll() { this.app.workspace.iterateAllLeaves((l) => { this.readingLeaf(l).catch(console.error); }); }
   queueHeaders() { clearTimeout(this._hT); this._hT = setTimeout(() => this.applyHeaders(false), 60); }
   applyHeaders(onlyMissing) {
     if (this.s.headers === false) return;

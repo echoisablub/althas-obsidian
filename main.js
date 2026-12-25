@@ -1435,7 +1435,7 @@ class AlthasMapPlugin extends Plugin {
       box.textContent = `Map data – ${d.items.size} markings on ${d.layers.size || 3} layers by ${authors.size} people. Managed by the Althas Map plugin; edit on the map.`;
     });
     this.addSettingTab(new AlthasMapSettingTab(this.app, this));
-    this.companion = new Companion(this); this.features = new Features(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install(); this.lists = new Lists(this); this.lists.install(); this.frame = new Frame(this); this.frame.install(); this.tidy = new Tidy(this); this.tidy.install(); this.sync = new Sync(this); this.sync.install();
+    this.companion = new Companion(this); this.features = new Features(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install(); this.lists = new Lists(this); this.lists.install(); this.frame = new Frame(this); this.frame.install(); this.web = new Web(this); this.web.install(); this.tidy = new Tidy(this); this.tidy.install(); this.sync = new Sync(this); this.sync.install();
     this.addCommand({ id: 'check-update', name: 'Check for plugin updates', callback: () => this.checkUpdate(true) });
     this.app.workspace.onLayoutReady(() => { setTimeout(() => this.checkUpdate(false), 15000); });
     this.registerInterval(window.setInterval(() => this.checkUpdate(false), 6 * 3600 * 1000));
@@ -1535,7 +1535,7 @@ class AlthasMapSettingTab extends PluginSettingTab {
     c.createEl('h3', { text: 'Automation' });
     const tog = (key, name, desc) => new Setting(c).setName(name).setDesc(desc).addToggle((t) => t.setValue(this.plugin.settings[key] !== false).onChange(async (v) => { this.plugin.settings[key] = v; await this.plugin.saveSettings(); if (key === 'headers') this.plugin.companion.applyHeaders(false); }));
     tog('headers', 'Pretty note headers', 'Header with portrait, badges and links on NPC, place, nation, session, quest … notes.');
-    tog('readPages', 'Open finished pages for reading', 'Home pages, map, chronicle, cards … open in reading view. The pencil at the top right switches to editing.');
+    tog('readPages', 'Open finished pages for reading', 'Home pages, map, cards, tables, character sheets … open in reading view. The pencil at the top right switches to editing.');
     tog('tidy', 'Slim sidebar', 'Shows only Home, live notes, quick note and new on the left and hides the system folders. The three dots bring everything back.');
     tog('moods', 'Nation moods', 'Notes take the colour of their nation, with a little snow, sparks, leaves … on the picture.');
     tog('fog', 'Fog on the map', 'Hides places nobody has been to yet. Only changes your own view.');
@@ -1693,21 +1693,28 @@ class Companion {
   initHeaders() {
     const p = this.plugin;
     const refresh = () => this.queueHeaders();
-    p.registerEvent(this.app.workspace.on('layout-change', refresh));
-    p.registerEvent(this.app.workspace.on('active-leaf-change', refresh));
-    p.registerEvent(this.app.workspace.on('file-open', (f) => { refresh(); this.readingView(f).catch(console.error); }));
+    p.registerEvent(this.app.workspace.on('layout-change', () => { refresh(); this.readingAll(); })); this.app.workspace.onLayoutReady(() => this.readingAll());
+    p.registerEvent(this.app.workspace.on('active-leaf-change', () => { refresh(); this.readingAll(); }));
+    p.registerEvent(this.app.workspace.on('file-open', () => { refresh(); this.readingAll(); }));
     p.registerEvent(this.app.metadataCache.on('changed', refresh));
     p.registerInterval(window.setInterval(() => { this.applyHeaders(true); this.cardIcons(document.body); }, 1500));
     p.register(() => document.querySelectorAll('.alt-header').forEach((e) => e.remove()));
     refresh();
   }
-  // finished pages (dashboards, map, chronicle, guides) open in reading view, so nobody sees raw code; the pencil still switches to editing
-  async readingView(f) {
-    if (!f || f.extension !== 'md' || this.s.readPages === false) return; const v = this.app.workspace.getActiveViewOfType && this.app.workspace.getActiveViewOfType(obsidian.MarkdownView); if (!v || v.file !== f || !v.leaf) return;
-    const fm = this.fm(f) || {}, page = !this.isTemplate(f) && (asList(fm.cssclasses).includes('dashboard') || fm.chronicle || ['wiki-home', 'readme', 'setup', 'credits'].includes(fm.type)), leaf = v.leaf, st = leaf.getViewState(), mode = st.state && st.state.mode;
-    const to = page && mode === 'source' ? 'preview' : !page && leaf._altRead && mode === 'preview' ? 'source' : null; leaf._altRead = page ? leaf._altRead || to === 'preview' : false; if (!to) return;
-    st.state.mode = to; await leaf.setViewState(st, { focus: true });
+  // Pages that draw themselves (home, map, cards, tables, sheets) open in reading view, so nobody sees raw code. Notes you write in stay as they are.
+  // It happens once per visit: after a click on the pencil the page stays in editing until another note is opened in that tab.
+  async isPage(f) {
+    if (this.isTemplate(f)) return false; const t = await this.app.vault.cachedRead(f), y = (t.match(/^---\n([\s\S]*?)\n---/) || [])[1] || '', type = (y.match(/^type:\s*"?([\w-]+)/m) || [])[1] || '';
+    if (type === 'live') return false; if (['home', 'home-dm', 'wiki-home', 'readme', 'setup', 'credits', 'moodboard', 'briefing'].includes(type) || /^\s*-\s*"?dashboard"?\s*$/m.test(y) || /^cssclasses:.*\bdashboard\b/m.test(y) || /^chronicle:\s*\S/m.test(y)) return true;
+    return /^(?:> ?)*```(?:althas-|daggerforge-|base\b|js-engine|dataview|campaign-quote)/m.test(t) || /^(?:> ?)+\[!grid\]/m.test(t) || /<iframe\s/.test(t);
   }
+  async readingLeaf(leaf) {
+    const v = leaf && leaf.view, f = v && v.getViewType && v.getViewType() === 'markdown' && v.file; if (!f || f.extension !== 'md' || this.s.readPages === false || leaf._altPath === f.path) return; leaf._altPath = f.path;
+    const page = await this.isPage(f); if (leaf.view !== v || v.file !== f) { if (leaf._altPath === f.path) leaf._altPath = null; return; } const st = leaf.getViewState(), mode = st.state && st.state.mode;
+    const to = page && mode === 'source' ? 'preview' : !page && leaf._altRead && mode === 'preview' ? 'source' : null; leaf._altRead = page ? leaf._altRead || to === 'preview' : false; if (!to) return;
+    st.state.mode = to; await leaf.setViewState(st, { focus: leaf === this.app.workspace.activeLeaf });
+  }
+  readingAll() { this.app.workspace.iterateAllLeaves((l) => { this.readingLeaf(l).catch(console.error); }); }
   queueHeaders() { clearTimeout(this._hT); this._hT = setTimeout(() => this.applyHeaders(false), 60); }
   applyHeaders(onlyMissing) {
     if (this.s.headers === false) return;
@@ -3393,6 +3400,70 @@ class Frame {
   install() { this.plugin.registerMarkdownCodeBlockProcessor('althas-nations', (s, el, ctx) => this.block(s, el, ctx)); this.plugin.addCommand({ id: 'dm-nations', name: 'DM: the goals of the five nations', callback: () => this.setup().catch(console.error) }); }
 }
 
+// ===================== Althas web: my own contacts drawn around me: ```althas-web =====================
+// Everything comes from notes: contacts, private people, open favours, reputation. Extra lines go into the block.
+class Web {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.f = plugin.features; }
+  collect(from, cfg) {
+    const C = this.c, F = this.f, fm = (f) => C.fm(f) || {}, root = C.rootFor(from), mine = root === null ? '' : root.split('/').pop(), P = (t) => F.privateOf(t, from), low = (x) => String(x || '').toLowerCase();
+    const pcs = F.sharedOf('pc'), me = pcs.find((f) => low(f.basename) === low(mine)) || pcs.find((f) => low(fm(f).character_name) === low(mine)) || null, nations = F.nations(), isN = (n) => nations.some((x) => x.basename === n), people = new Map();
+    const put = (name, o) => { const k = low(name), x = people.get(k) || { name, owes: 0, mine: 0, lines: [] }; for (const q in o) if (o[q] !== undefined && o[q] !== '' && o[q] !== null) x[q] = o[q]; people.set(k, x); return x; }, nat = (f, m) => F.linkNames([].concat(m.faction || [], m.location || [])).find(isN) || (f && F.nationOf(f, m)) || '';
+    for (const f of P('npc')) { const m = fm(f); put(f.basename, { f, face: f, sub: plain(m.role), nation: nat(f, m), how: '', dead: /dead/i.test(m.status || '') }); }
+    for (const f of P('contact')) { const m = fm(f), n = C.resolve(m.npc, f.path); put(n ? n.basename : plain(m.npc) || f.basename, { f, face: n || f, sub: n ? plain(fm(n).role) : plain(m.location), nation: nat(f, m) || (n && nat(n, fm(n))) || '', how: plain(m.relationship), mood: low(plain(m.attitude)), debt: plain(m.debt), dead: /dead/i.test(m.status || '') }); }
+    for (const f of P('favour')) { const m = fm(f); if (m.redeemed === true) continue; const w = plain(m.who); if (!w || (me && low(w) === low(me.basename))) continue; const t = C.resolve(m.who, f.path), own = /they owe/i.test(m.direction || ''), x = pcs.some((p) => low(p.basename) === low(w)) || isN(w) ? null : put(t ? t.basename : w, {}); if (x) { if (!x.face && t) Object.assign(x, { f: t, face: t, sub: plain(fm(t).role), nation: nat(t, fm(t)) }); x[own ? 'owes' : 'mine']++; x.lines.push([own ? '#a6e3a1' : '#f38ba8', own ? 'owes me' : 'I owe', f]); } }
+    for (const [k, v] of cfg.lines) if (k === 'person') { const [n, sub, na] = v.split('|').map((x) => x.trim()); if (n) put(n, { sub, nation: isN(na) ? na : undefined }); }
+    const links = cfg.lines.filter(([k]) => k === 'link').map(([, v]) => v.match(/^(.+?)\s*(?:->|→)\s*(.+?)\s*(?:\|\s*(.*))?$/)).filter(Boolean).map((m) => [m[1], m[2], m[3] || '']);
+    return { mine, me, pcs: pcs.filter((f) => f !== me), nations, rep: fm(P('reputation')[0]), people: [...people.values()], links };
+  }
+  tone(p) {
+    if (p.owes > p.mine) return ['#a6e3a1', 'owes me']; if (p.mine) return ['#f38ba8', 'I owe them']; const s = `${p.mood || ''} ${p.debt || ''} ${p.how || ''}`;
+    if (/\bi owe\b/i.test(p.debt || '')) return ['#f38ba8', 'I owe them']; if (/owes? me|they owe/i.test(p.debt || '')) return ['#a6e3a1', 'owes me']; if (/rival|hostile|enemy|unfriendly/i.test(s)) return ['#fab387', 'rival']; if (/watch|suspect|wary/i.test(s)) return ['#f9e2af', 'careful']; return ['#b4befe', 'knows me'];
+  }
+  block(source, el, ctx) {
+    const cfg = this.f.conf(source), box = h('div', 'alf-rel alw', el); let sig = '', pinned = null;
+    const draw = () => {
+      const D = this.collect(ctx.sourcePath, cfg), id = (f) => f && [f.path, this.c.fm(f)], s = JSON.stringify([D.mine, id(D.me), D.pcs.map(id), D.nations.map(id), D.rep, D.people.map((p) => [p, id(p.f), id(p.face)].map((x) => (x === p ? [p.name, p.owes, p.mine] : x)))]); if (s === sig) return; sig = s; box.innerHTML = '';
+      const wrap = h('div', 'alf-rel-wrap', box), bar = h('div', 'alf-rel-bar', wrap), VW = 1500, cx = 750, cy = 470, svg = el_('svg', { class: 'alf-rel-svg' }, wrap), info = h('div', 'alf-rel-info', wrap), defs = el_('defs', {}, svg), gE = el_('g', {}, svg), gN = el_('g', {}, svg), gL = el_('g', {}, svg), pos = {}, meta = {}, edges = [], uid0 = 'w' + Math.random().toString(36).slice(2, 7);
+      const at = (deg, k, r) => ({ x: cx + Math.cos((deg * Math.PI) / 180) * 520 * k, y: cy + Math.sin((deg * Math.PI) / 180) * 385 * k, r }), order = ['Polaris', 'Hilltop', 'Armada', 'Jesthaen', 'Voldaen'], N = D.nations.slice().sort((a, b) => ((order.indexOf(a.basename) + 99) % 99) - ((order.indexOf(b.basename) + 99) % 99)), step = 360 / (N.length || 1), ang = {}, myName = D.me ? D.me.basename : D.mine;
+      pos[myName] = { x: cx, y: cy, r: 70 }; N.forEach((f, i) => { ang[f.basename] = -90 + i * step; pos[f.basename] = at(ang[f.basename], 1, 50); });
+      // people stand between me and their nation, everyone else in the gaps
+      const G = {}; D.people.forEach((p) => { const n = pos[p.nation] ? p.nation : ''; (G[n] = G[n] || []).push(p); });
+      for (const n in G) if (n) G[n].forEach((p, i) => { const L = Math.min(3, G[n].length - Math.floor(i / 3) * 3), side = (i % 3) - (L - 1) / 2; pos[p.name] = at(ang[n] + side * 23, 0.57 + Math.floor(i / 3) * 0.17, 33); });
+      const gaps = N.map((_, i) => -90 + (i + 0.5) * step), PG = [gaps[1], gaps[3], gaps[2], gaps[0], gaps[4]].filter((x) => x !== undefined); D.pcs.slice(0, 5).forEach((f, i) => { pos[f.basename] = at(PG[i % PG.length], 0.72, 38); });
+      const rest = PG.slice(D.pcs.length % PG.length || PG.length); (G[''] || []).slice(0, 9).forEach((p, i) => { const g = rest.length ? rest : PG; pos[p.name] = at(g[i % g.length] + Math.floor(i / g.length) * 15, 0.6 + Math.floor(i / g.length) * 0.16, 30); });
+      // push people apart until no name covers another one
+      const fixed = new Set([myName, ...N.map((f) => f.basename)]), long = Object.fromEntries(D.people.map((p) => [p.name, p.sub || ''])), size = (n) => { const p = pos[n], big = fixed.has(n); return { w: Math.max(2 * p.r, Math.min(26, n.length) * (big ? 12.5 : 9.2), Math.min(32, (long[n] || '').length) * 7.4) / 2 + 9, t: p.r + 7, b: p.r + (big ? 50 : 42) }; }, all = Object.keys(pos);
+      for (let k = 0; k < 160; k++) { let moved = false; for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) { const a = all[i], b = all[j], fa = fixed.has(a), fb = fixed.has(b); if (fa && fb) continue; const p = pos[a], q = pos[b], A = size(a), B = size(b), ox = A.w + B.w - Math.abs(p.x - q.x), oy = p.y <= q.y ? p.y + A.b - (q.y - B.t) : q.y + B.b - (p.y - A.t); if (ox <= 0 || oy <= 0) continue; moved = true; const ka = fa ? 0 : fb ? 1 : 0.5, kb = fb ? 0 : fa ? 1 : 0.5; if (ox < oy) { const d = p.x <= q.x ? -1 : 1; p.x += d * ox * ka * 0.6; q.x -= d * ox * kb * 0.6; } else { const d = p.y <= q.y ? -1 : 1; p.y += d * oy * ka * 0.6; q.y -= d * oy * kb * 0.6; } } for (const n of all) if (!fixed.has(n)) { const p = pos[n]; p.x = Math.max(cx - 530, Math.min(cx + 530, p.x)); p.y = Math.max(cy - 400, Math.min(cy + 420, p.y)); } if (!moved) break; }
+      const Q = Object.values(pos), y0 = Math.min(...Q.map((p) => p.y - p.r)) - 22, y1 = Math.max(...Q.map((p) => p.y + p.r)) + 58; svg.setAttribute('viewBox', `${cx - 610} ${y0} 1220 ${y1 - y0}`);
+      const edge = (a, b, color, label, cls, dash, show) => {
+        const p = pos[a], q = pos[b]; if (!p || !q) return; const d = Math.hypot(q.x - p.x, q.y - p.y) || 1, t = Math.min(0.62, (p.r + (d - p.r - q.r) * 0.52) / d), path = el_('path', { d: `M${p.x},${p.y}L${q.x},${q.y}`, class: 'alf-edge ' + (cls || ''), style: `stroke:${color}`, 'stroke-dasharray': dash || 'none' }, gE);
+        const x = label && show ? el_('text', { class: 'alf-el is-shown', x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t + 5, style: `fill:${color}` }, gL) : null; if (x) x.textContent = label.length > 26 ? label.slice(0, 25) + '…' : label; edges.push({ a, b, path, t: x, label, color });
+      };
+      const node = (name, o) => {
+        const p = pos[name]; if (!p) return; const g = el_('g', { class: 'alf-node ' + (o.cls || '') + (o.dead ? ' is-dead' : ''), transform: `translate(${p.x},${p.y})` }, gN), k = uid0 + slug(name); meta[name] = Object.assign({ g }, o); el_('circle', { r: p.r - 3 }, el_('clipPath', { id: k }, defs)); el_('circle', { r: p.r, class: 'alf-ring', style: `stroke:${o.color}` }, g);
+        if (o.img) el_('image', { href: o.img, x: -p.r, y: -p.r, width: 2 * p.r, height: 2 * p.r, preserveAspectRatio: 'xMidYMid slice', 'clip-path': `url(#${k})` }, g); else { el_('circle', { r: p.r - 3, style: `fill:hsl(${hue(name)} 40% 34%)` }, g); el_('text', { class: 'alf-ini', y: p.r * 0.24, 'font-size': p.r * 0.7 }, g).textContent = this.f.initials(name); }
+        const cut = (x, n) => (x.length > n ? x.slice(0, n - 1) + '…' : x); el_('text', { class: o.big ? 'alf-nn' : 'alf-pn', y: p.r + (o.big ? 25 : 19) }, g).textContent = cut(name, 26); if (o.sub) el_('text', { class: 'alf-ps', y: p.r + (o.big ? 43 : 35) }, g).textContent = cut(o.sub, 32);
+        g.addEventListener('mouseenter', () => { if (!pinned) focus(name); }); g.addEventListener('mouseleave', () => { if (!pinned) focus(null); }); g.addEventListener('click', (e) => { e.stopPropagation(); if ((e.metaKey || e.ctrlKey) && o.f) { this.f.go(o.f, e); return; } pinned = pinned === name ? null : name; focus(pinned); });
+      };
+      const W = { '-3': 'nemesis', '-2': 'enemy', '-1': 'unfriendly', 0: '', 1: 'friendly', 2: 'ally', 3: 'close ally' }, home = D.me ? this.f.linkNames((this.c.fm(D.me) || {}).nation)[0] : '', said = new Map(); D.links.forEach(([a, b, t]) => { if (a === myName) said.set(b, t); else if (b === myName) said.set(a, t); });
+      N.forEach((f) => { const n = f.basename, v = Math.max(-3, Math.min(3, Number(D.rep['standing_' + n.toLowerCase()]) || 0)), t = said.get(n) || (n === home ? 'home' : ''); if (t || v) edge(myName, n, v ? REL_WORD[v][1] : nationStyle(n).color, t || W[v], '', v || n === home ? '' : '2 6', !(G[n] || []).length); });
+      D.people.forEach((p) => { const [c, w] = this.tone(p); if (pos[p.nation]) edge(p.name, p.nation, nationStyle(p.nation).color, 'belongs to', 'is-thin', '2 6'); edge(myName, p.name, c, said.get(p.name) || p.how || w, 'is-mine', p.dead ? '5 6' : '', !!(said.get(p.name) || p.how || w !== 'knows me')); });
+      D.pcs.forEach((f) => edge(myName, f.basename, '#f5c2e7', said.get(f.basename) || 'party', 'is-mine', '', said.has(f.basename))); D.links.forEach(([a, b, t]) => { if (a !== myName && b !== myName) edge(a, b, '#cba6f7', t, '', '2 6', true); });
+      N.forEach((f) => { const n = f.basename, v = Math.max(-3, Math.min(3, Number(D.rep['standing_' + n.toLowerCase()]) || 0)); node(n, { f, big: true, cls: 'is-nation', color: nationStyle(n).color, img: this.c.bannerFor(f, this.c.fm(f), 'nation'), sub: [n === home && 'home', W[v], (G[n] || []).length && said.get(n)].filter(Boolean).join(' · ') }); });
+      D.people.forEach((p) => node(p.name, { f: p.f, cls: 'is-npc', color: this.tone(p)[0], img: p.face && this.f.portraitOf(p.face), sub: [p.sub, p.dead && 'dead'].filter(Boolean).join(' · '), dead: p.dead, p })); D.pcs.forEach((f) => node(f.basename, { f, cls: 'is-pc', color: '#f5c2e7', img: this.f.portraitOf(f), sub: plain((this.c.fm(f) || {}).class) })); node(myName, { f: D.me, big: true, cls: 'is-me', color: '#cba6f7', img: D.me && this.f.portraitOf(D.me), sub: '' });
+      const seen = new Map(); D.people.forEach((p) => { const [c, w] = this.tone(p); seen.set(w, c); }); for (const [w, c] of seen) { const d = h('div', 'alw-key', bar); h('i', '', d).style.background = c; h('span', '', d, w); } const add = h('button', 'alf-rel-f', bar, '@plus Contact'); add.onclick = () => this.c.quickNew('contact');
+      const focus = (name) => {
+        const near = new Set([name]); edges.forEach((e) => { const on = !name || e.a === name || e.b === name; e.path.classList.toggle('is-dim', !on); e.path.classList.toggle('is-on', !!name && on); if (e.t) e.t.classList.toggle('is-dim', !on); if (on) { near.add(e.a); near.add(e.b); } }); for (const n in meta) meta[n].g.classList.toggle('is-dim', !!name && !near.has(n)); info.innerHTML = ''; info.classList.toggle('is-on', !!name); if (!name) return;
+        const m = meta[name], p = m.p; h('div', 'alf-ri-n', info, name); if (m.sub) h('div', 'alf-ri-s', info, m.sub); if (p && p.debt) h('div', 'alf-ri-s', info, 'Debt: ' + p.debt); edges.filter((e) => e.a === name || e.b === name).forEach((e) => { const r = h('div', 'alf-ri-r', info); h('i', '', r).style.background = e.color; h('span', '', r, e.a === name ? e.b : e.a); h('small', '', r, e.label); });
+        if (p) p.lines.forEach(([c, t, f]) => { const r = h('div', 'alf-ri-r', info); h('i', '', r).style.background = c; h('span', '', r, f.basename); h('small', '', r, t); }); if (m.f) { const b = h('button', '', info, '@arrow-up-right Open note'); b.onclick = (ev) => { ev.stopPropagation(); this.f.go(m.f, ev); }; }
+      };
+      svg.addEventListener('click', () => { pinned = null; focus(null); }); if (pinned && meta[pinned]) focus(pinned); else pinned = null;
+    };
+    this.f.live(el, ctx, draw);
+  }
+  install() { this.plugin.registerMarkdownCodeBlockProcessor('althas-web', (s, el, ctx) => this.block(s, el, ctx)); }
+}
+
 // ===================== Althas tidy: what is new, quick note, slim sidebar =====================
 const QUICK = [ // [kind, icon, label, heading in the live note, what to type first, private]
   ['happened', 'scroll-text', 'Happened', 'What happened', ''], ['people', 'user', 'Person', 'People', '@'], ['places', 'map-pin', 'Place', 'Places', '#'], ['leads', 'compass', 'Lead', 'Leads & quests', '!'], ['loot', 'gem', 'Loot', 'Loot / gold', '$'],
@@ -3959,4 +4030,4 @@ class ShareModal extends Modal {
 }
 
 module.exports = AlthasMapPlugin;
-module.exports._test = { parseData, serialize, writeBlock, ensureDefaults, MapView, fmtDate, Companion, FinishModal, DateModal, KindModal, Features, More, Table, Lists, Frame, Tidy, QuickModal, Sync, SyncModal, ShareModal, parseInvite, syncApplyDiff, addUnder, ttsTile, ttsObj, ttsBanner, ttsScribe, ttsLetter, ttsImage, TTS_BASE, LUA_LETTER, LUA_SCRIBE, CHAR_ICONS, PosterModal, SellModal };
+module.exports._test = { parseData, serialize, writeBlock, ensureDefaults, MapView, fmtDate, Companion, FinishModal, DateModal, KindModal, Features, More, Table, Lists, Frame, Web, Tidy, QuickModal, Sync, SyncModal, ShareModal, parseInvite, syncApplyDiff, addUnder, ttsTile, ttsObj, ttsBanner, ttsScribe, ttsLetter, ttsImage, TTS_BASE, LUA_LETTER, LUA_SCRIBE, CHAR_ICONS, PosterModal, SellModal };
