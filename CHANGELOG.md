@@ -1,5 +1,8 @@
 # What is new
 
+## 1.15.5
+- Home pages no longer show raw code after a restart.
+
 ## 1.15.4
 - Tidier private areas for new players, and a shorter cockpit for the DM.
 - Pages open for reading again when you come from a canvas or a board.

@@ -160,10 +160,11 @@ class Companion {
   async readingLeaf(leaf, again) {
     const v = leaf && leaf.view, f = v && v.getViewType && v.getViewType() === 'markdown' && v.file; if (leaf && !f) leaf._altPath = null; if (!f || f.extension !== 'md' || this.s.readPages === false || leaf._altPath === f.path) return; leaf._altPath = f.path;
     const page = await this.isPage(f); if (leaf.view !== v || v.file !== f) { if (leaf._altPath === f.path) leaf._altPath = null; setTimeout(() => this.readingLeaf(leaf).catch(console.error), 150); return; } const st = leaf.getViewState(), mode = st.state && st.state.mode;
-    const to = page && mode === 'source' ? 'preview' : !page && leaf._altRead && mode === 'preview' ? 'source' : null; leaf._altRead = page ? leaf._altRead || to === 'preview' : false; if (!to) return;
+    const to = page && mode === 'source' ? 'preview' : !page && leaf._altRead && mode === 'preview' ? 'source' : null; leaf._altRead = page ? leaf._altRead || to === 'preview' : false;
+    // a canvas, a board or the Homepage plugin may set the mode once more, a moment later
+    if (!again && (to || page)) setTimeout(() => { const w = leaf.view; if (w && w.file && w.file.path === f.path && leaf._altPath === f.path && w.getMode && w.getMode() !== (page ? 'preview' : to)) { leaf._altPath = null; this.readingLeaf(leaf, true).catch(console.error); } }, 450);
+    if (!to) return;
     st.state.mode = to; await leaf.setViewState(st, { focus: leaf === this.app.workspace.activeLeaf });
-    // coming from a canvas or a board Obsidian sets its own mode a moment later
-    if (!again) setTimeout(() => { const w = leaf.view; if (w && w.file && w.file.path === f.path && leaf._altPath === f.path && w.getMode && w.getMode() !== (to === 'preview' ? 'preview' : 'source')) { leaf._altPath = null; this.readingLeaf(leaf, true).catch(console.error); } }, 350);
   }
   readingAll() { this.app.workspace.iterateAllLeaves((l) => { this.readingLeaf(l).catch(console.error); }); }
   queueHeaders() { clearTimeout(this._hT); this._hT = setTimeout(() => this.applyHeaders(false), 60); }
