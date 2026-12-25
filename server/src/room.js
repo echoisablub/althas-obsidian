@@ -1,6 +1,6 @@
 // Althas Sync: one room = one party. Knows nothing about the notes: everything it stores was encrypted on the players' computers.
 // Runs on Cloudflare (worker.js) and on any computer with Node (node.js). `db` offers run(sql, ...args) -> rows.
-export const VERSION = 2; // 2: extra rooms for private folders
+export const VERSION = 3; // 2: extra rooms for private folders, 3: calendar
 export const roomOf = (url) => { const r = new URL(url, 'http://x').searchParams.get('room'); return r === null ? '' : /^[0-9a-f]{24}$/.test(r) ? r : null; };
 const MAX_MSG = 900 * 1024, MAX_PART = 1100 * 1024, MAX_PARTS = 32;
 const te = new TextEncoder(), td = new TextDecoder();
@@ -55,6 +55,9 @@ export class Room {
     } else if (h.t === 'here') { const m = pack({ t: 'here' }, body); for (const o of others) o.send(m); }
     else if (h.t === 'ping') me.send(pack({ t: 'pong' }));
   }
+  // The next session as a calendar file. The only thing here that is not encrypted, and only there if the party turned it on.
+  setCal(id, text) { if (text.length > 20000 || (text && !text.startsWith('BEGIN:VCALENDAR'))) return false; this.db.run("DELETE FROM kv WHERE k = 'cal'"); if (text) this.db.run("INSERT INTO kv (k, v) VALUES ('cal', ?)", id + text); return true; }
+  cal(id) { const r = this.db.run("SELECT v FROM kv WHERE k = 'cal'"); return r.length && r[0].v.startsWith(id + 'BEGIN') ? r[0].v.slice(id.length) : null; }
   // pictures and other files, in encrypted parts
   has(name) { const r = this.db.run('SELECT COUNT(*) AS c, MAX(parts) AS p FROM files WHERE name = ?', name)[0]; return Number(r.c) > 0 && Number(r.c) === Number(r.p) ? Number(r.p) : 0; }
   put(name, part, parts, data) {
@@ -71,6 +74,9 @@ export async function handle(room, req) {
   const url = new URL(req.url); if (req.method === 'OPTIONS') return text('');
   if (url.pathname === '/' ) return text('Althas Sync is running. ' + (room.owner() ? 'It already belongs to a party.' : 'It is free: open Obsidian, Settings, Althas, and paste this address.'));
   if (url.pathname === '/status') return text(JSON.stringify({ althas: VERSION, taken: !!room.owner() }), 200, 'application/json');
+  const c = /^\/cal\/([0-9a-f]{40})\.ics$/.exec(url.pathname);
+  if (c && req.method === 'PUT') { if (!(await room.allowed((req.headers.get('Authorization') || '').replace(/^Bearer /, ''), false))) return text('Wrong key', 401); return room.setCal(c[1], await req.text()) ? text('ok') : text('Refused', 400); }
+  if (c) { const t = room.cal(c[1]); return t ? text(t, 200, 'text/calendar; charset=utf-8') : text('Not found', 404); }
   const m = /^\/f\/([0-9a-f]{64})(?:\/(\d+))?$/.exec(url.pathname); if (!m) return text('Not found', 404);
   if (!(await room.allowed((req.headers.get('Authorization') || '').replace(/^Bearer /, ''), false))) return text('Wrong key', 401);
   if (req.method === 'PUT') return room.put(m[1], Number(m[2]), Number(url.searchParams.get('of')), new Uint8Array(await req.arrayBuffer())) ? text('ok') : text('Refused', 400);

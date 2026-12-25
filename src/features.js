@@ -305,18 +305,19 @@ class Features {
       A('five', 'flag', 'Under five banners', 'Visit a place in all five nations', nat.size, 5), A('q1', 'check-circle', 'Job done', 'Finish a quest', done, 1), A('q5', 'swords', 'Problem solvers', 'Finish 5 quests', done, 5), A('l1', 'gem', 'Finders, keepers', 'Pick up loot worth a note', items.length, 1),
       A('m1', 'mail-open', 'Not addressed to you', 'Break the seal of a letter', letters, 1), A('w', 'flame-kindling', 'It was like that when we got here', 'A nation reaches "at war"', hot, 9), A('c10', 'quote', 'Quotable', 'Collect 10 quotes', quotes, 10), A('a5', 'lightbulb', 'We figured it out', 'Answer 5 open questions', answered, 5),
     ];
-    for (const l of String(source || '').split('\n')) { const p = l.split('|').map((x) => x.trim()); if (p.length < 2 || !p[0]) continue; const got = p[3] || ''; list.push({ id: 'own-' + slug(p[0]), icon: p[2] || 'trophy', name: p[0], desc: plain(p[1]) + (got ? ' · ' + plain(got) : ''), have: got ? 1 : 0, need: 1, done: !!got, own: true }); }
+    for (const l of String(source || '').split('\n')) { const p = l.split('|').map((x) => x.trim()); if (p.length < 2 || !p[0]) continue; const got = p[3] || ''; list.push({ id: 'own-' + slug(p[0]), icon: p[2] || 'trophy', name: p[0], desc: plain(p[1]) + (got ? ' · ' + plain(got) : ''), have: got ? 1 : 0, need: 1, done: !!got, own: true, what: p[1], got, line: l }); }
     return list;
   }
   achievementsBlock(source, el, ctx) {
     const box = h('div', 'alf-ach', el);
     this.live(el, ctx, () => { this.achievements(source).then((L) => {
-      box.innerHTML = ''; const n = L.filter((a) => a.done).length; h('div', 'alf-ach-sum', box, `${n} of ${L.length} earned`); const g = h('div', 'alf-ach-grid', box);
-      for (const a of L.sort((x, y) => y.done - x.done || (y.have / y.need) - (x.have / x.need))) { const d = h('div', 'alf-badge' + (a.done ? ' is-done' : ''), g); setIco(h('div', 'alf-medal', d), a.icon); const t = h('div', 'alf-badge-t', d); h('div', 'alf-badge-n', t, a.name); h('div', 'alf-badge-d', t, a.desc); if (!a.done && a.need > 1) { const b = h('div', 'alf-prog', t); h('i', '', b).style.width = (100 * a.have) / a.need + '%'; h('small', '', t, `${a.have} / ${a.need}`); } }
+      box.innerHTML = ''; const n = L.filter((a) => a.done).length; const bar = h('div', 'alq-bar', box), add = h('button', 'alt-action is-primary', bar), E = this.plugin.edit, file = this.app.vault.getAbstractFileByPath(ctx.sourcePath); setIco(add, 'plus'); h('span', '', add, 'New achievement'); add.onclick = () => new AchModal(E, file).open(); h('div', 'alf-ach-sum', bar, `${n} of ${L.length} earned`); const g = h('div', 'alf-ach-grid', box);
+      for (const a of L.sort((x, y) => y.done - x.done || (y.have / y.need) - (x.have / x.need))) { const d = h('div', 'alf-badge' + (a.done ? ' is-done' : ''), g); setIco(h('div', 'alf-medal', d), a.icon); const t = h('div', 'alf-badge-t', d); h('div', 'alf-badge-n', t, a.name); h('div', 'alf-badge-d', t, a.desc); if (!a.done && a.need > 1) { const b = h('div', 'alf-prog', t); h('i', '', b).style.width = (100 * a.have) / a.need + '%'; h('small', '', t, `${a.have} / ${a.need}`); } if (a.own) { d.classList.add('is-own'); d.title = 'Change'; d.onclick = () => new AchModal(E, file, a).open(); } }
     }).catch(console.error); });
   }
+  async ownAchievements() { const f = this.c.files().find((x) => x.basename === 'Achievements'); return f ? ((await this.app.vault.cachedRead(f)).match(/^```althas-achievements[^\n]*\n([\s\S]*?)^```/m) || [])[1] || '' : ''; }
   async checkAchievements() {
-    if (this.c.sharedRoot() === null) return; const got = (await this.achievements('')).filter((a) => a.done), seen = this.s.achSeen;
+    if (this.c.sharedRoot() === null) return; const got = (await this.achievements(await this.ownAchievements())).filter((a) => a.done), seen = this.s.achSeen;
     const fresh = seen ? got.filter((a) => !seen.includes(a.id)) : []; if (seen && !fresh.length) return;
     this.s.achSeen = [...new Set([...(seen || []), ...got.map((a) => a.id)])]; await this.plugin.saveSettings();
     fresh.forEach((a, i) => setTimeout(() => { const t = h('div', 'alf-toast', document.body); setIco(h('div', 'alf-medal', t), a.icon); const b = h('div', '', t); h('small', '', b, 'Achievement earned'); h('div', 'alf-badge-n', b, a.name); h('div', 'alf-badge-d', b, a.desc); setTimeout(() => { t.classList.add('is-out'); setTimeout(() => t.remove(), 600); }, 6500); }, i * 1500));

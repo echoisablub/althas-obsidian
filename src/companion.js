@@ -284,7 +284,7 @@ class Companion {
     h('span', 'alt-kind', top, info.label);
     h('div', 'alt-title', body, title || f.basename);
     const pb = h('a', 'alt-props-btn', box, '@sliders-horizontal'); pb.title = 'Show / hide properties';
-    pb.onclick = (e) => { e.preventDefault(); this.toggleProps(); };
+    pb.onclick = (e) => { e.preventDefault(); this.toggleProps(); }; this.plugin.edit.button(f, type, box);
     const sub = h('div', 'alt-sub', body);
     const grid = h('div', 'alt-grid', box);
     const add = (label, v, cls) => this.field(grid, label, v, from, cls);
@@ -318,7 +318,7 @@ class Companion {
       case 'session': {
         const n = Number(fm.session);
         sub.textContent = [fmtDay(fm['fc-date']), fm.date && 'played ' + fm.date].filter(Boolean).join('   ·   ');
-        if (fm.summary) h('div', 'alt-summary', body, fm.summary);
+        if (fm.summary) h('div', 'alt-summary', body, fm.summary); else { const a = h('a', 'alt-summary alt-todo', body, 'Write what happened'); a.onclick = (e) => { e.preventDefault(); this.plugin.edit.open(f); }; }
         add('Where', fm.location); add('Met', fm.npcs); add('Quests', fm.quests);
         const sess = this.sessions();
         const nav = h('div', 'alt-nav', box);
@@ -474,10 +474,10 @@ class Companion {
       for (const w of want) {
         if (w === 'next') {
           const home = all.find((f) => f.basename === 'Home (Party)'); const v = home && (this.fm(home) || {}).next_session;
-          if (!v) { tile('calendar-clock', '—', 'next session: set date', () => new DateModal(this, 'next').open(), 'mute'); continue; }
+          if (!v) { tile('calendar-clock', '—', 'next session: set date', () => new NextModal(this.plugin.cal).open(), 'mute'); continue; }
           const d = new Date(String(v).slice(0, 10) + 'T00:00'), now = new Date(); now.setHours(0, 0, 0, 0);
           const days = Math.round((d - now) / 864e5);
-          tile('calendar-clock', days === 0 ? 'Today!' : days === 1 ? 'Tomorrow' : days < 0 ? `${-days} d ago` : `in ${days} d`, 'next · ' + d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }), () => new DateModal(this, 'next').open(), days >= 0 && days <= 1 ? 'good' : undefined);
+          tile('calendar-clock', days === 0 ? 'Today!' : days === 1 ? 'Tomorrow' : days < 0 ? `${-days} d ago` : `in ${days} d`, 'next · ' + d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + (/^\d\d:\d\d$/.test(this.fm(home).next_time || '') ? ', ' + this.fm(home).next_time : ''), () => new NextModal(this.plugin.cal).open(), days >= 0 && days <= 1 ? 'good' : undefined);
         } else if (w === 'today') {
           const d = fmtDay(this.todayIngame());
           tile('sun-moon', d ? d.replace(/ \d+ AA$/, '') : '—', d ? 'in-game · year ' + d.match(/(\d+) AA$/)[1] + ' AA' : 'in-game date: set', () => new DateModal(this, 'ingame').open());
@@ -529,11 +529,11 @@ class Companion {
   async quickNew(kind) {
     const r = await new KindModal(this.app, { priv: this.privKinds(), title: kind ? 'New ' + KINDS_NEW[kind].label.toLowerCase() : 'Create something new', date: this.todayIngame() }).ask();
     if (!r || !r.kind) return;
-    await this.createKind(kind || r.kind, r.name, r.date);
+    const f = await this.createKind(kind || r.kind, r.name, r.date); if (f) await this.plugin.edit.fresh(f);
   }
   todayIngame() { const o = (this.fm(this.partyHome()) || {}).today_ingame; if (dayIdx(o) !== null) return String(o); const s = this.sessions(); return (s.length && s[s.length - 1].fm['fc-date']) || ''; }
   partyHome() { return this.files().find((f) => f.basename === 'Home (Party)') || null; }
-  async setNextSession(v) { const h = this.partyHome(); if (h) await this.app.fileManager.processFrontMatter(h, (x) => { x.next_session = v || null; }); }
+  async setNextSession(v, more) { const h = this.partyHome(); if (h) await this.app.fileManager.processFrontMatter(h, (x) => { x.next_session = v || null; for (const k in more || {}) if (more[k] === null) delete x[k]; else x[k] = more[k]; }); }
   async setTodayIngame(v) {
     const h = this.partyHome(); if (h) await this.app.fileManager.processFrontMatter(h, (x) => { x.today_ingame = v; });
     const m = this.files().find((f) => f.basename === 'Althas Map'); if (m) await this.app.vault.process(m, (t) => { const d = parseData(t); d.meta = d.meta || {}; d.meta.today = v; return writeBlock(t, serialize(d)); });
@@ -853,10 +853,7 @@ class DateModal extends Modal {
   constructor(c, kind) { super(c.app); this.c = c; this.kind = kind; }
   onOpen() {
     const el = this.contentEl; el.addClass('alf-sell'); const c = this.c; let get, clear = null;
-    if (this.kind === 'next') {
-      h('h3', '', el, 'When do we play next?'); const i = h('input', '', el); i.type = 'date'; i.value = String((c.fm(c.partyHome()) || {}).next_session || '').slice(0, 10); setTimeout(() => i.focus(), 30);
-      get = async () => { if (!i.value) { new Notice('Pick a date first'); return false; } await c.setNextSession(i.value); }; clear = async () => { await c.setNextSession(''); this.close(); };
-    } else {
+    {
       h('h3', '', el, 'What day is it in Althas?'); const cur = dayIdx(c.todayIngame()), k = cur === null ? 5 * 360 : cur, y0 = Math.floor(k / 360), m0 = Math.floor((k - y0 * 360) / 30), d0 = k - y0 * 360 - m0 * 30 + 1;
       const r = h('div', 'alf-date', el), d = h('input', '', r), m = h('select', 'dropdown', r), y = h('input', '', r); d.type = y.type = 'number'; d.min = 1; d.max = 30; d.value = d0; y.value = y0; MONTHS.forEach((n, i) => { const o = h('option', '', m, n); o.value = i + 1; }); m.value = m0 + 1; h('span', '', r, 'AA');
       get = async () => { const D = Number(d.value), Y = Number(y.value); if (!(D >= 1 && D <= 30) || !Number.isInteger(D) || !Number.isInteger(Y) || y.value === '') { new Notice('A day from 1 to 30 and a year, please'); return false; } await c.setTodayIngame(`${Y}-${String(m.value).padStart(2, '0')}-${String(D).padStart(2, '0')}`); };

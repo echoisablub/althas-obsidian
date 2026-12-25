@@ -1452,7 +1452,7 @@ class AlthasMapPlugin extends Plugin {
       box.textContent = `Map data – ${d.items.size} markings on ${d.layers.size || 3} layers by ${authors.size} people. Managed by the Althas Map plugin; edit on the map.`;
     });
     this.addSettingTab(new AlthasMapSettingTab(this.app, this));
-    this.scheme = new Scheme(this); this.scheme.install(); this.companion = new Companion(this); this.features = new Features(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install(); this.lists = new Lists(this); this.lists.install(); this.frame = new Frame(this); this.frame.install(); this.web = new Web(this); this.web.install(); this.persona = new Persona(this); this.persona.install(); this.mood = new Mood(this); this.mood.install(); this.briefs = new Briefs(this); this.briefs.install(); this.tidy = new Tidy(this); this.tidy.install(); this.sync = new Sync(this); this.sync.install();
+    this.scheme = new Scheme(this); this.scheme.install(); this.companion = new Companion(this); this.features = new Features(this); this.edit = new Edit(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install(); this.edit.install(); this.lists = new Lists(this); this.lists.install(); this.frame = new Frame(this); this.frame.install(); this.web = new Web(this); this.web.install(); this.persona = new Persona(this); this.persona.install(); this.mood = new Mood(this); this.mood.install(); this.briefs = new Briefs(this); this.briefs.install(); this.tidy = new Tidy(this); this.tidy.install(); this.sync = new Sync(this); this.sync.install(); this.cal = new Cal(this); this.cal.install();
     this.addCommand({ id: 'check-update', name: 'Check for plugin updates', callback: () => this.checkUpdate(true) });
     this.app.workspace.onLayoutReady(() => { setTimeout(() => this.checkUpdate(false), 15000); });
     this.registerInterval(window.setInterval(() => this.checkUpdate(false), 6 * 3600 * 1000));
@@ -1854,7 +1854,7 @@ class Companion {
     h('span', 'alt-kind', top, info.label);
     h('div', 'alt-title', body, title || f.basename);
     const pb = h('a', 'alt-props-btn', box, '@sliders-horizontal'); pb.title = 'Show / hide properties';
-    pb.onclick = (e) => { e.preventDefault(); this.toggleProps(); };
+    pb.onclick = (e) => { e.preventDefault(); this.toggleProps(); }; this.plugin.edit.button(f, type, box);
     const sub = h('div', 'alt-sub', body);
     const grid = h('div', 'alt-grid', box);
     const add = (label, v, cls) => this.field(grid, label, v, from, cls);
@@ -1888,7 +1888,7 @@ class Companion {
       case 'session': {
         const n = Number(fm.session);
         sub.textContent = [fmtDay(fm['fc-date']), fm.date && 'played ' + fm.date].filter(Boolean).join('   ·   ');
-        if (fm.summary) h('div', 'alt-summary', body, fm.summary);
+        if (fm.summary) h('div', 'alt-summary', body, fm.summary); else { const a = h('a', 'alt-summary alt-todo', body, 'Write what happened'); a.onclick = (e) => { e.preventDefault(); this.plugin.edit.open(f); }; }
         add('Where', fm.location); add('Met', fm.npcs); add('Quests', fm.quests);
         const sess = this.sessions();
         const nav = h('div', 'alt-nav', box);
@@ -2044,10 +2044,10 @@ class Companion {
       for (const w of want) {
         if (w === 'next') {
           const home = all.find((f) => f.basename === 'Home (Party)'); const v = home && (this.fm(home) || {}).next_session;
-          if (!v) { tile('calendar-clock', '—', 'next session: set date', () => new DateModal(this, 'next').open(), 'mute'); continue; }
+          if (!v) { tile('calendar-clock', '—', 'next session: set date', () => new NextModal(this.plugin.cal).open(), 'mute'); continue; }
           const d = new Date(String(v).slice(0, 10) + 'T00:00'), now = new Date(); now.setHours(0, 0, 0, 0);
           const days = Math.round((d - now) / 864e5);
-          tile('calendar-clock', days === 0 ? 'Today!' : days === 1 ? 'Tomorrow' : days < 0 ? `${-days} d ago` : `in ${days} d`, 'next · ' + d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }), () => new DateModal(this, 'next').open(), days >= 0 && days <= 1 ? 'good' : undefined);
+          tile('calendar-clock', days === 0 ? 'Today!' : days === 1 ? 'Tomorrow' : days < 0 ? `${-days} d ago` : `in ${days} d`, 'next · ' + d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + (/^\d\d:\d\d$/.test(this.fm(home).next_time || '') ? ', ' + this.fm(home).next_time : ''), () => new NextModal(this.plugin.cal).open(), days >= 0 && days <= 1 ? 'good' : undefined);
         } else if (w === 'today') {
           const d = fmtDay(this.todayIngame());
           tile('sun-moon', d ? d.replace(/ \d+ AA$/, '') : '—', d ? 'in-game · year ' + d.match(/(\d+) AA$/)[1] + ' AA' : 'in-game date: set', () => new DateModal(this, 'ingame').open());
@@ -2099,11 +2099,11 @@ class Companion {
   async quickNew(kind) {
     const r = await new KindModal(this.app, { priv: this.privKinds(), title: kind ? 'New ' + KINDS_NEW[kind].label.toLowerCase() : 'Create something new', date: this.todayIngame() }).ask();
     if (!r || !r.kind) return;
-    await this.createKind(kind || r.kind, r.name, r.date);
+    const f = await this.createKind(kind || r.kind, r.name, r.date); if (f) await this.plugin.edit.fresh(f);
   }
   todayIngame() { const o = (this.fm(this.partyHome()) || {}).today_ingame; if (dayIdx(o) !== null) return String(o); const s = this.sessions(); return (s.length && s[s.length - 1].fm['fc-date']) || ''; }
   partyHome() { return this.files().find((f) => f.basename === 'Home (Party)') || null; }
-  async setNextSession(v) { const h = this.partyHome(); if (h) await this.app.fileManager.processFrontMatter(h, (x) => { x.next_session = v || null; }); }
+  async setNextSession(v, more) { const h = this.partyHome(); if (h) await this.app.fileManager.processFrontMatter(h, (x) => { x.next_session = v || null; for (const k in more || {}) if (more[k] === null) delete x[k]; else x[k] = more[k]; }); }
   async setTodayIngame(v) {
     const h = this.partyHome(); if (h) await this.app.fileManager.processFrontMatter(h, (x) => { x.today_ingame = v; });
     const m = this.files().find((f) => f.basename === 'Althas Map'); if (m) await this.app.vault.process(m, (t) => { const d = parseData(t); d.meta = d.meta || {}; d.meta.today = v; return writeBlock(t, serialize(d)); });
@@ -2423,10 +2423,7 @@ class DateModal extends Modal {
   constructor(c, kind) { super(c.app); this.c = c; this.kind = kind; }
   onOpen() {
     const el = this.contentEl; el.addClass('alf-sell'); const c = this.c; let get, clear = null;
-    if (this.kind === 'next') {
-      h('h3', '', el, 'When do we play next?'); const i = h('input', '', el); i.type = 'date'; i.value = String((c.fm(c.partyHome()) || {}).next_session || '').slice(0, 10); setTimeout(() => i.focus(), 30);
-      get = async () => { if (!i.value) { new Notice('Pick a date first'); return false; } await c.setNextSession(i.value); }; clear = async () => { await c.setNextSession(''); this.close(); };
-    } else {
+    {
       h('h3', '', el, 'What day is it in Althas?'); const cur = dayIdx(c.todayIngame()), k = cur === null ? 5 * 360 : cur, y0 = Math.floor(k / 360), m0 = Math.floor((k - y0 * 360) / 30), d0 = k - y0 * 360 - m0 * 30 + 1;
       const r = h('div', 'alf-date', el), d = h('input', '', r), m = h('select', 'dropdown', r), y = h('input', '', r); d.type = y.type = 'number'; d.min = 1; d.max = 30; d.value = d0; y.value = y0; MONTHS.forEach((n, i) => { const o = h('option', '', m, n); o.value = i + 1; }); m.value = m0 + 1; h('span', '', r, 'AA');
       get = async () => { const D = Number(d.value), Y = Number(y.value); if (!(D >= 1 && D <= 30) || !Number.isInteger(D) || !Number.isInteger(Y) || y.value === '') { new Notice('A day from 1 to 30 and a year, please'); return false; } await c.setTodayIngame(`${Y}-${String(m.value).padStart(2, '0')}-${String(D).padStart(2, '0')}`); };
@@ -2782,18 +2779,19 @@ class Features {
       A('five', 'flag', 'Under five banners', 'Visit a place in all five nations', nat.size, 5), A('q1', 'check-circle', 'Job done', 'Finish a quest', done, 1), A('q5', 'swords', 'Problem solvers', 'Finish 5 quests', done, 5), A('l1', 'gem', 'Finders, keepers', 'Pick up loot worth a note', items.length, 1),
       A('m1', 'mail-open', 'Not addressed to you', 'Break the seal of a letter', letters, 1), A('w', 'flame-kindling', 'It was like that when we got here', 'A nation reaches "at war"', hot, 9), A('c10', 'quote', 'Quotable', 'Collect 10 quotes', quotes, 10), A('a5', 'lightbulb', 'We figured it out', 'Answer 5 open questions', answered, 5),
     ];
-    for (const l of String(source || '').split('\n')) { const p = l.split('|').map((x) => x.trim()); if (p.length < 2 || !p[0]) continue; const got = p[3] || ''; list.push({ id: 'own-' + slug(p[0]), icon: p[2] || 'trophy', name: p[0], desc: plain(p[1]) + (got ? ' · ' + plain(got) : ''), have: got ? 1 : 0, need: 1, done: !!got, own: true }); }
+    for (const l of String(source || '').split('\n')) { const p = l.split('|').map((x) => x.trim()); if (p.length < 2 || !p[0]) continue; const got = p[3] || ''; list.push({ id: 'own-' + slug(p[0]), icon: p[2] || 'trophy', name: p[0], desc: plain(p[1]) + (got ? ' · ' + plain(got) : ''), have: got ? 1 : 0, need: 1, done: !!got, own: true, what: p[1], got, line: l }); }
     return list;
   }
   achievementsBlock(source, el, ctx) {
     const box = h('div', 'alf-ach', el);
     this.live(el, ctx, () => { this.achievements(source).then((L) => {
-      box.innerHTML = ''; const n = L.filter((a) => a.done).length; h('div', 'alf-ach-sum', box, `${n} of ${L.length} earned`); const g = h('div', 'alf-ach-grid', box);
-      for (const a of L.sort((x, y) => y.done - x.done || (y.have / y.need) - (x.have / x.need))) { const d = h('div', 'alf-badge' + (a.done ? ' is-done' : ''), g); setIco(h('div', 'alf-medal', d), a.icon); const t = h('div', 'alf-badge-t', d); h('div', 'alf-badge-n', t, a.name); h('div', 'alf-badge-d', t, a.desc); if (!a.done && a.need > 1) { const b = h('div', 'alf-prog', t); h('i', '', b).style.width = (100 * a.have) / a.need + '%'; h('small', '', t, `${a.have} / ${a.need}`); } }
+      box.innerHTML = ''; const n = L.filter((a) => a.done).length; const bar = h('div', 'alq-bar', box), add = h('button', 'alt-action is-primary', bar), E = this.plugin.edit, file = this.app.vault.getAbstractFileByPath(ctx.sourcePath); setIco(add, 'plus'); h('span', '', add, 'New achievement'); add.onclick = () => new AchModal(E, file).open(); h('div', 'alf-ach-sum', bar, `${n} of ${L.length} earned`); const g = h('div', 'alf-ach-grid', box);
+      for (const a of L.sort((x, y) => y.done - x.done || (y.have / y.need) - (x.have / x.need))) { const d = h('div', 'alf-badge' + (a.done ? ' is-done' : ''), g); setIco(h('div', 'alf-medal', d), a.icon); const t = h('div', 'alf-badge-t', d); h('div', 'alf-badge-n', t, a.name); h('div', 'alf-badge-d', t, a.desc); if (!a.done && a.need > 1) { const b = h('div', 'alf-prog', t); h('i', '', b).style.width = (100 * a.have) / a.need + '%'; h('small', '', t, `${a.have} / ${a.need}`); } if (a.own) { d.classList.add('is-own'); d.title = 'Change'; d.onclick = () => new AchModal(E, file, a).open(); } }
     }).catch(console.error); });
   }
+  async ownAchievements() { const f = this.c.files().find((x) => x.basename === 'Achievements'); return f ? ((await this.app.vault.cachedRead(f)).match(/^```althas-achievements[^\n]*\n([\s\S]*?)^```/m) || [])[1] || '' : ''; }
   async checkAchievements() {
-    if (this.c.sharedRoot() === null) return; const got = (await this.achievements('')).filter((a) => a.done), seen = this.s.achSeen;
+    if (this.c.sharedRoot() === null) return; const got = (await this.achievements(await this.ownAchievements())).filter((a) => a.done), seen = this.s.achSeen;
     const fresh = seen ? got.filter((a) => !seen.includes(a.id)) : []; if (seen && !fresh.length) return;
     this.s.achSeen = [...new Set([...(seen || []), ...got.map((a) => a.id)])]; await this.plugin.saveSettings();
     fresh.forEach((a, i) => setTimeout(() => { const t = h('div', 'alf-toast', document.body); setIco(h('div', 'alf-medal', t), a.icon); const b = h('div', '', t); h('small', '', b, 'Achievement earned'); h('div', 'alf-badge-n', b, a.name); h('div', 'alf-badge-d', b, a.desc); setTimeout(() => { t.classList.add('is-out'); setTimeout(() => t.remove(), 600); }, 6500); }, i * 1500));
@@ -3311,16 +3309,17 @@ class Lists {
   constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.f = plugin.features; }
   row(p, o) {
     const r = h('div', 'all-row' + (o.f || o.go ? ' is-link' : ''), p); if (o.face) this.f.face(r, o.face, 'is-xs'); else setIco(h('span', 'all-ico', r), o.icon || 'dot'); const t = h('div', 'all-t', r); h('div', 'all-n', t, o.name); if (o.sub) h('div', 'all-s', t, o.sub);
-    for (const [x, tone] of o.tags || []) if (x) this.c.badge(r, x, tone); if (o.f || o.go) r.onclick = (e) => (o.go ? o.go(e) : this.f.go(o.f, e)); return r;
+    if (o.edit) { const b = h('button', 'all-edit', r, '@pencil'); b.title = 'Change'; b.onclick = (e) => { e.stopPropagation(); this.plugin.edit.open(o.f); }; }
+    for (const [x, tone] of o.tags || []) if (x) { const b = this.c.badge(r, x, tone); if (o.tap) { b.classList.add('is-tap'); b.title = 'Give it to someone else'; b.onclick = o.tap; } } if (o.f || o.go) r.onclick = (e) => (o.go ? o.go(e) : this.f.go(o.f, e)); return r;
   }
   data(kind, from) {
     const C = this.c, F = this.f, fm = (f) => C.fm(f) || {}, S = (t) => F.sharedOf(t), P = (t) => F.privateOf(t, from), byName = (a, b) => a.basename.localeCompare(b.basename), join = (...a) => a.map((x) => plain(x)).filter(Boolean).join(' · '), sess = C.sessions();
-    const sRow = (s) => ({ f: s.f, icon: 'dices', name: s.f.basename, sub: join(s.fm.summary), tags: [[fmtDay(s.fm['fc-date']) || String(s.fm.date || ''), 'mute']] });
+    const sRow = (s) => ({ f: s.f, edit: true, icon: 'dices', name: s.f.basename, sub: join(s.fm.summary), tags: [[fmtDay(s.fm['fc-date']) || String(s.fm.date || ''), 'mute']] });
     switch (kind) {
       case 'last-session': return { rows: sess.slice(-1).map(sRow), empty: 'The first session is still to come.' };
-      case 'sessions': return { rows: sess.slice().reverse().map(sRow), empty: 'No sessions yet.' };
-      case 'leads': return { rows: S('quest').filter((f) => /^open/i.test(String(fm(f).status || 'open').trim())).sort(byName).map((f) => ({ f, icon: 'compass', name: f.basename, sub: join(plain(fm(f).giver) && 'from ' + plain(fm(f).giver), plain(fm(f).reward) && 'reward: ' + plain(fm(f).reward)) })), empty: 'No open leads.', add: 'quest' };
-      case 'loot': return { rows: S('item').sort(byName).map((f) => ({ f, icon: 'gem', name: f.basename, sub: join(fm(f).value), tags: [[plain(fm(f).holder) || 'nobody carries it', plain(fm(f).holder) ? 'good' : 'warn']] })), empty: 'Your pockets are empty.', add: 'item' };
+      case 'sessions': return { rows: sess.slice().reverse().map(sRow), empty: 'No sessions yet.', add: 'session' };
+      case 'leads': return { rows: S('quest').filter((f) => /^open/i.test(String(fm(f).status || 'open').trim())).sort(byName).map((f) => ({ f, edit: true, icon: 'compass', name: f.basename, sub: join(plain(fm(f).giver) && 'from ' + plain(fm(f).giver), plain(fm(f).reward) && 'reward: ' + plain(fm(f).reward)) })), empty: 'No open leads.', add: 'quest' };
+      case 'loot': return { rows: S('item').sort(byName).map((f) => ({ f, edit: true, tap: (e) => this.plugin.edit.holderMenu(f, e), icon: 'gem', name: f.basename, sub: join(fm(f).value), tags: [[plain(fm(f).holder) || 'nobody carries it', plain(fm(f).holder) ? 'good' : 'warn']] })), empty: 'Your pockets are empty.', add: 'item' };
       case 'letters': return { rows: S('letter').sort(byName).map((f) => ({ f, icon: fm(f).sealed === true ? 'mail' : 'mail-open', name: f.basename, sub: join(plain(fm(f).from) && 'from ' + plain(fm(f).from)), tags: [[fm(f).sealed === true ? 'sealed' : '', 'warn']] })), empty: 'No letters.', add: 'letter' };
       case 'owed-to-me': case 'i-owe': { const mine = kind === 'owed-to-me'; return { rows: P('favour').filter((f) => fm(f).redeemed !== true && /they owe/i.test(fm(f).direction || '') === mine).map((f) => ({ f, icon: mine ? 'handshake' : 'hand-coins', name: plain(fm(f).who) || f.basename, sub: join(plain(fm(f).who) ? f.basename : ''), tags: [[fm(f).size, fm(f).size === 'life debt' ? 'bad' : 'info']] })), empty: mine ? 'Nobody owes you anything.' : 'You owe nobody. Suspicious.', add: 'favour' }; }
       case 'rumors': return { rows: P('rumor').filter((f) => !asList(fm(f).sold_to).length).map((f) => ({ f, icon: 'message-circle-question', name: f.basename, sub: join(plain(fm(f).source) && 'from ' + plain(fm(f).source)), tags: [[fm(f).value ? (/^\d+$/.test(String(fm(f).value)) ? fm(f).value + ' handfuls' : fm(f).value) : '', 'warn']] })), empty: 'Nothing to sell right now.', add: 'rumor' };
@@ -3339,7 +3338,7 @@ class Lists {
       const D = this.data(kind, ctx.sourcePath); if (!D) { box.textContent = `Unknown list "${kind}".`; return; } const s = JSON.stringify([(D.rows || []).map((r) => [r.f && r.f.path, r.name, r.sub, r.tags]), (D.faces || []).map((x) => [x.f.path, x.sub, x.tag, this.f.portraitOf(x.f)]), all]); if (s === sig) return; sig = s; box.innerHTML = '';
       if (D.faces) { const g = h('div', 'all-faces', box); D.faces.forEach((x) => { const w = h('div', 'all-face', g); this.f.face(w, x.f); h('div', 'all-n', w, x.f.basename); if (x.sub) h('div', 'all-s', w, x.sub); if (x.tag) this.c.badge(w, x.tag); w.onclick = (e) => this.f.go(x.f, e); }); }
       else { D.rows.slice(0, all ? 999 : max).forEach((r) => this.row(box, r)); if (D.rows.length > max) { const m = h('button', 'alm-quiet', box, all ? 'Show less' : `Show all ${D.rows.length}`); m.onclick = () => { all = !all; draw(); }; } }
-      if (!(D.rows || D.faces).length) h('div', 'all-empty', box, D.empty); if (D.add) { const a = h('button', 'all-add', box, '@plus'); a.title = KINDS_NEW[D.add].label.replace(' (private)', ''); a.onclick = () => this.c.quickNew(D.add); }
+      if (!(D.rows || D.faces).length) h('div', 'all-empty', box, D.empty); if (D.add) { const a = h('button', 'all-add', box, '@plus'); const S = D.add === 'session'; a.title = S ? 'Write a session' : KINDS_NEW[D.add].label.replace(' (private)', ''); a.onclick = () => (S ? this.plugin.edit.newSession().catch(console.error) : this.c.quickNew(D.add)); }
     };
     this.f.live(el, ctx, draw);
   }
@@ -4318,5 +4317,223 @@ class ShareModal extends Modal {
   onClose() { this.s.asking = false; }
 }
 
+// ===================== Althas forms: change a note without touching its properties. Also: quotes, own achievements, who carries what =====================
+const noteNames = (E, ...types) => [...new Set(types.flatMap((t) => E.f.sharedOf(t)).filter((f) => !/^_?Example\b/.test(f.basename)).map((f) => f.basename))].sort((a, b) => a.localeCompare(b));
+const pcNames = (E) => noteNames(E, 'pc'), nationNames = (E) => E.f.nations().map((f) => f.basename), sessNames = (E) => E.c.sessions().slice().reverse().map((s) => s.f.basename);
+const SECRET = { k: 'secret', t: 'toggle', label: 'Keep it off the website' };
+// k = property, s = section of the note, t = kind of field
+const FORMS = {
+  session: [{ k: 'summary', t: 'line', label: 'In one sentence', ph: 'We found the carriage. Clover was gone.' }, { s: /what happened|passiert/i, head: 'What happened', label: 'What happened', ph: 'One line per thing. Names of people and places become links.' },
+    { row: [{ k: 'date', t: 'day', label: 'Played on' }, { k: 'fc-date', t: 'ingame', label: 'Day in Althas' }] }, { k: 'location', t: 'pick', label: 'Where', from: (E) => noteNames(E, 'location') }, { k: 'npcs', t: 'pick', many: true, label: 'Who we met', from: (E) => noteNames(E, 'npc') }, { k: 'quests', t: 'pick', many: true, label: 'Quests', from: (E) => noteNames(E, 'quest') },
+    { s: /^loot/i, head: 'Loot / gold', label: 'Loot and gold', rows: 2 }, { s: /hooks|open threads/i, head: 'Hooks & open threads', label: 'Open threads', rows: 2 }],
+  item: [{ k: 'holder', t: 'pick', label: 'Who carries it', quick: pcNames, from: (E) => noteNames(E, 'pc', 'npc'), none: 'Nobody' }, { k: 'value', t: 'line', label: 'Worth', ph: '2 handfuls of gold' }, { s: /what we know/i, head: 'What we know about it', label: 'What we know about it', ph: 'One line per thing' }, { k: 'found_at', t: 'pick', label: 'Found at', from: (E) => noteNames(E, 'location') }, { k: 'found_in', t: 'pick', label: 'Found in', from: sessNames }, SECRET],
+  npc: [{ k: 'role', t: 'line', label: 'Who is it', ph: 'Inquisitor from Hilltop' }, { row: [{ k: 'attitude', t: 'choice', label: 'Towards us', of: ['friendly', 'neutral', 'wary', 'hostile'] }, { k: 'status', t: 'choice', label: 'Status', of: ['alive', 'missing', 'captured', 'dead', 'unknown'] }] }, { s: /what the party knows/i, head: 'What the party knows', label: 'What we know', ph: 'One line per thing' }, { k: 'faction', t: 'pick', many: true, label: 'Belongs to', quick: nationNames, from: nationNames }, { k: 'location', t: 'pick', label: 'Where', from: (E) => noteNames(E, 'location') }, SECRET],
+  location: [{ k: 'kind', t: 'line', label: 'What is it', ph: 'Port town' }, { k: 'nation', t: 'pick', label: 'Nation', quick: nationNames, from: nationNames }, { k: 'visited', t: 'toggle', label: 'We have been there' }, { s: /what it is like/i, head: 'What it is like', label: 'What it is like', ph: 'One line per thing' }, SECRET],
+  quest: [{ k: 'status', t: 'choice', label: 'Status', of: ['open', 'done', 'failed'] }, { s: /what we know/i, head: 'What we know', label: 'What we know', ph: 'One line per thing' }, { k: 'giver', t: 'pick', label: 'From whom', from: (E) => noteNames(E, 'npc', 'pc') }, { k: 'reward', t: 'line', label: 'Reward' }, { k: 'faction', t: 'pick', many: true, label: 'Nations', quick: nationNames, from: nationNames }, SECRET],
+  event: [{ row: [{ k: 'fc-date', t: 'ingame', label: 'Starts' }, { k: 'fc-end', t: 'ingame', label: 'Ends' }] }, { k: 'importance', t: 'choice', label: 'Importance', of: ['low', 'medium', 'high'] }, { s: /what happened/i, head: 'What happened', label: 'What happened', ph: 'One line per thing' }, SECRET],
+  favour: [{ k: 'direction', t: 'choice', label: 'Direction', of: ['they owe me', 'I owe them'] }, { k: 'who', t: 'pick', label: 'Who', from: (E) => noteNames(E, 'npc', 'pc') }, { k: 'size', t: 'choice', label: 'Size', of: ['small', 'big', 'life debt'] }, { s: /what happened/i, head: 'What happened', label: 'What happened' }, { k: 'redeemed', t: 'toggle', label: 'Settled' }],
+  rumor: [{ k: 'source', t: 'pick', label: 'From whom', from: (E) => noteNames(E, 'npc', 'pc') }, { k: 'about', t: 'pick', many: true, label: 'About', from: (E) => noteNames(E, 'npc', 'nation', 'location', 'pc') }, { k: 'truth', t: 'choice', label: 'True?', of: ['unknown', 'true', 'partly', 'false'] }, { k: 'value', t: 'line', label: 'Worth (handfuls)' }],
+  contact: [{ k: 'relationship', t: 'line', label: 'How we know each other' }, { k: 'attitude', t: 'choice', label: 'Mood', of: ['friendly', 'neutral', 'wary', 'hostile'] }, { k: 'debt', t: 'line', label: 'Debt', ph: 'owes me one' }, { k: 'location', t: 'pick', label: 'Where', from: (E) => noteNames(E, 'location') }, { k: 'faction', t: 'pick', many: true, label: 'Belongs to', quick: nationNames, from: nationNames }],
+};
+// ---------- sections of a note: "## Heading" and the bullets under it ----------
+function secGet(text, re) {
+  const L = text.split('\n'), i = L.findIndex((l) => /^##\s/.test(l) && re.test(l.replace(/^##\s+/, ''))); if (i < 0) return { at: -1, items: [], simple: true };
+  let j = i + 1; while (j < L.length && !/^#{1,2}\s/.test(L[j])) j++; const body = L.slice(i + 1, j).filter((l) => l.trim());
+  return { at: i, end: j, items: body.map((l) => l.replace(/^[-*]\s?/, '').trim()).filter(Boolean), simple: body.every((l) => /^[-*](\s|$)/.test(l) && !/^[-*]\s\[.\]\s/.test(l)) };
+}
+function secSet(text, re, head, items) {
+  const s = secGet(text, re), list = items.length ? items.map((x) => '- ' + x) : ['- ']; if (s.at < 0) return items.length ? text.replace(/\s*$/, '') + `\n\n## ${head}\n${list.join('\n')}\n` : text;
+  const L = text.split('\n'); L.splice(s.at + 1, s.end - s.at - 1, ...list, ...(s.end < L.length ? [''] : [])); return L.join('\n');
+}
+// "text" — Who ([[Session]])
+function quoteParse(line) {
+  const m = line.match(/^\s*[-*]\s+(.*\S)\s*$/); if (!m) return null; let t = m[1], sess = '', who = ''; const s = t.match(/\s*\(\s*\[\[([^\]|#]+)[^\]]*\]\]\s*\)\s*$/); if (s) { sess = s[1].trim(); t = t.slice(0, s.index); }
+  const q = t.match(/^["“„»«](.*)["”“«»]\s*[.,]?\s*(?:[—–-]+\s*(.*))?$/) || t.match(/^(.*\S)\s+[—–]\s+(.{1,60})$/); if (q) { t = q[1]; who = plain(q[2] || ''); } return t.trim() ? { text: plain(t), who, sess, line } : null;
+}
+const quoteLine = (q) => `- "${q.text.replace(/\s+/g, ' ').trim()}"${q.who ? ' — ' + q.who : ''}${q.sess ? ` ([[${q.sess}]])` : ''}`;
+const ACH_ICONS = ['trophy', 'flame', 'beer', 'skull', 'crown', 'heart', 'heart-crack', 'swords', 'shield', 'coins', 'gem', 'key-round', 'moon', 'feather', 'ghost', 'drama', 'dices', 'bomb', 'anchor', 'sailboat', 'cat', 'fish', 'egg', 'cake', 'music', 'megaphone', 'hand-metal', 'bed', 'lightbulb', 'star'];
+
+// ---------- the pieces a form is made of; each returns a function that reads its value ----------
+class FormModal extends Modal {
+  constructor(app) { super(app); }
+  box(p, label) { const w = h('div', 'ale-f', p); if (label) h('div', 'ale-l', w, label); return w; }
+  line(p, label, v, ph) { const i = h('input', 'ale-in', this.box(p, label)); i.type = 'text'; i.value = v || ''; if (ph) i.placeholder = ph; return Object.assign(() => i.value.trim(), { el: i }); }
+  area(p, label, v, ph, rows) { const i = h('textarea', 'ale-in', this.box(p, label)); i.value = v || ''; i.rows = rows || 3; if (ph) i.placeholder = ph; const grow = () => { i.style.height = 'auto'; i.style.height = Math.min(i.scrollHeight + 2, 320) + 'px'; }; i.addEventListener('input', grow); setTimeout(grow, 30); return Object.assign(() => i.value, { el: i }); }
+  toggle(p, label, v) { const w = h('label', 'ale-f ale-check', p), i = h('input', '', w); i.type = 'checkbox'; i.checked = !!v; h('span', '', w, label); return Object.assign(() => i.checked, { el: i }); }
+  choice(p, label, of, v) {
+    const r = h('div', 'ale-chips', this.box(p, label)), all = v && !of.includes(v) ? [v, ...of] : of; let cur = v || ''; const draw = () => { r.innerHTML = ''; all.forEach((x) => { const b = h('button', 'ale-chip' + (x === cur ? ' is-on' : ''), r, x); b.type = 'button'; b.onclick = () => { cur = x; draw(); }; }); }; draw(); return () => cur;
+  }
+  day(p, label, v) { const i = h('input', 'ale-in', this.box(p, label)); i.type = 'date'; i.value = String(v || '').slice(0, 10); return Object.assign(() => i.value, { el: i }); }
+  ingame(p, label, v) {
+    const r = h('div', 'ale-ig', this.box(p, label)), k = dayIdx(v), y0 = k === null ? '' : Math.floor(k / 360), m0 = k === null ? 0 : Math.floor((k - y0 * 360) / 30), d = h('input', 'ale-in', r), m = h('select', 'dropdown', r), y = h('input', 'ale-in', r); d.type = y.type = 'number'; d.min = 1; d.max = 30; d.placeholder = 'Day'; y.placeholder = 'Year'; if (k !== null) d.value = k - y0 * 360 - m0 * 30 + 1; y.value = k === null ? String(this.year || '') : y0;
+    MONTHS.forEach((n, i) => { const o = h('option', '', m, n); o.value = i + 1; }); m.value = m0 + 1; return () => { if (d.value === '') return ''; const D = Number(d.value), Y = Number(y.value); if (!(D >= 1 && D <= 30) || !Number.isInteger(D) || y.value === '' || !Number.isInteger(Y)) throw new Error('A day in Althas needs a number from 1 to 30 and a year.'); return `${Y}-${String(m.value).padStart(2, '0')}-${String(D).padStart(2, '0')}`; };
+  }
+  // names as chips: a few to tap, everything else by typing
+  pick(p, label, o) {
+    const w = this.box(p, label), r = h('div', 'ale-chips', w), names = o.names || [], quick = o.quick || (names.length <= 6 ? names : []); let cur = (o.value || []).slice(), other = quick.length === 0; const low = (x) => x.toLowerCase();
+    const set = (x) => { if (!x) return; if (o.many) { if (!cur.some((c) => low(c) === low(x))) cur.push(x); } else cur = [x]; draw(); }, off = (x) => { cur = cur.filter((c) => c !== x); draw(); };
+    const inp = h('input', 'ale-in', w), list = h('div', 'ale-sug', w); inp.type = 'text'; inp.placeholder = o.many ? 'Add a name' : 'Type a name'; let L = [], at = 0;
+    const sug = () => { list.innerHTML = ''; const q = low(inp.value.trim()); L = document.activeElement === inp ? names.filter((n) => !cur.includes(n) && low(n).includes(q)).slice(0, 7) : []; at = Math.min(at, Math.max(0, L.length - 1)); L.forEach((n, i) => { const b = h('button', i === at && q ? 'is-at' : '', list, n); b.type = 'button'; b.onmousedown = (e) => { e.preventDefault(); inp.value = ''; at = 0; set(n); sug(); }; }); };
+    const take = () => { const v = safeName(inp.value); if (!v) return; const hit = names.find((n) => low(n) === low(v)); inp.value = ''; at = 0; set(hit || v); sug(); };
+    inp.oninput = () => { at = 0; sug(); }; inp.onfocus = sug; inp.onblur = () => { list.innerHTML = ''; take(); };
+    inp.onkeydown = (e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + L.length) % (L.length || 1); sug(); } else if (e.key === 'Enter' && inp.value.trim()) { e.preventDefault(); e.stopPropagation(); if (L.length) { const n = L[at]; inp.value = ''; at = 0; set(n); sug(); } else take(); } };
+    const draw = () => {
+      r.innerHTML = ''; const chip = (x, on, fn, cls) => { const b = h('button', 'ale-chip' + (on ? ' is-on' : '') + (cls || ''), r, x); b.type = 'button'; b.onclick = fn; return b; }; if (o.none) chip(o.none, !cur.length, () => { cur = []; draw(); });
+      quick.forEach((x) => { const on = cur.includes(x); chip(x, on, () => (on ? off(x) : set(x))); }); cur.filter((x) => !quick.includes(x)).forEach((x) => { const b = chip(x, true, () => off(x), ' is-x'); b.title = 'Remove'; setIco(h('span', '', b), 'x'); });
+      if (!other) chip('Other …', false, () => { other = true; draw(); inp.focus(); }, ' is-more'); r.style.display = r.childElementCount ? '' : 'none'; inp.style.display = other && (o.many || quick.length === 0 ? o.many || !cur.length : true) ? '' : 'none';
+    };
+    draw(); return () => { take(); return cur; };
+  }
+  foot(save, text, extra) {
+    const c = this.contentEl, err = h('div', 'ale-err', c), row = h('div', 'ale-foot', c); (extra || []).forEach(([t, fn, cls]) => { const b = h('button', cls || '', row, t); b.type = 'button'; b.onclick = fn; }); h('span', 'ale-gap', row); const no = h('button', '', row, 'Cancel'), ok = h('button', 'mod-cta', row, text || 'Save'); no.onclick = () => this.close();
+    const go = async () => { if (ok.disabled) return; ok.disabled = true; err.textContent = ''; try { if ((await save()) !== false) this.close(); } catch (e) { if (!(e instanceof Error) || e.name !== 'Error') console.error(e); err.textContent = e.message || 'That did not work.'; } ok.disabled = false; }; ok.onclick = go;
+    c.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || e.target.tagName === 'INPUT')) { e.preventDefault(); go(); } });
+  }
+  onClose() { this.contentEl.innerHTML = ''; }
+}
+
+class NoteModal extends FormModal {
+  constructor(E, f, isNew) { super(E.app); this.E = E; this.f = f; this.isNew = isNew; }
+  async onOpen() {
+    const E = this.E, f = this.f, c = this.contentEl, text = await this.app.vault.read(f), fm = E.c.fm(f) || E.head(text), type = fm.type, K = TYPE_INFO[type] || { label: 'Note' }; this.modalEl.addClass('ale-modal'); this.titleEl.setText(K.label); this.year = (String(E.c.todayIngame()).match(/^(-?\d+)-/) || [])[1] || '';
+    const sess = type === 'session', name0 = sess ? f.basename.replace(/^Session\s*\d+\s*(?:[–—-]\s*)?/i, '') : f.basename, name = this.line(c, sess ? 'Title of session ' + fm.session : 'Name', name0, sess ? 'The empty carriage' : ''); if (!this.isNew || !name0) setTimeout(() => { if (!name.el.value) name.el.focus(); }, 40);
+    const get = [], add = (p, o) => {
+      if (o.row) { const r = h('div', 'ale-row', p); o.row.forEach((x) => add(r, x)); return; }
+      if (o.s) { const S = secGet(text, o.s); if (!S.simple) return; const g = this.area(p, o.label, S.items.join('\n'), o.ph, o.rows); get.push({ o, old: S.items, g: () => g().split('\n').map((x) => x.replace(/^\s*[-*]\s+/, '').trim()).filter(Boolean) }); return; }
+      const v = fm[o.k]; let g; if (o.t === 'line') g = this.line(p, o.label, plain(v), o.ph); else if (o.t === 'toggle') g = this.toggle(p, o.label, v === true); else if (o.t === 'choice') g = this.choice(p, o.label, o.of, String(v === undefined || v === null ? '' : v).trim()); else if (o.t === 'day') g = this.day(p, o.label, v); else if (o.t === 'ingame') g = this.ingame(p, o.label, v);
+      else g = this.pick(p, o.label, { many: o.many, none: o.none, names: o.from(E), quick: o.quick && o.quick(E), value: E.f.linkNames(v) });
+      get.push({ o, g, old: o.t === 'pick' ? E.f.linkNames(v) : o.t === 'line' ? plain(v) : g() });
+    };
+    for (const o of FORMS[type]) add(c, o);
+    this.foot(async () => {
+      const n = safeName(name()); if (!n && !sess) throw new Error('It needs a name.'); const props = {}, secs = [], all = get.map((x) => [x, x.g()]);
+      for (const [x, v] of all) { if (JSON.stringify(v) === JSON.stringify(x.old)) continue; if (x.o.s) secs.push([x.o, v.map((l) => (x.old.includes(l) ? l : this.plugin().tidy.link(l, 'notes')))]); else props[x.o.k] = x.o.t === 'pick' ? (x.o.many ? v.map((y) => `[[${y}]]`) : v.length ? (x.o.from(E).includes(v[0]) || this.app.metadataCache.getFirstLinkpathDest(v[0], f.path) ? `[[${v[0]}]]` : v[0]) : null) : v === '' ? null : v; }
+      const num = String(fm.session).padStart(2, '0'), base = sess ? `Session ${num}${n ? ' – ' + n : ''}` : n, dir = f.parent && f.parent.path !== '/' ? f.parent.path : '', target = E.c.join(dir, base + '.md'); if (base !== f.basename && target.toLowerCase() !== f.path.toLowerCase() && this.app.vault.getAbstractFileByPath(target)) throw new Error(`There is already a note called "${base}".`);
+      if (sess && 'summary' in props) { const R = secGet(text, /^recap/i); if (R.at >= 0 && R.simple && (!R.items.length || (R.items.length === 1 && plain(R.items[0]) === plain(fm.summary)))) secs.push([{ s: /^recap/i, head: 'Recap' }, props.summary ? [props.summary] : []]); }
+      if (type === 'event' && base !== f.basename && 'fc-display-name' in fm) props['fc-display-name'] = base;
+      if (secs.length || base !== f.basename) await this.app.vault.process(f, (t) => { for (const [o, v] of secs) t = secSet(t, o.s, o.head, v); const y = (t.match(/^---\n[\s\S]*?\n---\n?/) || [''])[0]; return y + t.slice(y.length).replace(/^(\s*# )(.+)$/m, (m, a, b) => (plain(b) === plain(f.basename) ? a + base : m)); });
+      if (Object.keys(props).length) await this.app.fileManager.processFrontMatter(f, (x) => { for (const k in props) x[k] = props[k]; });
+      const old = f.basename; if (base !== old) await this.app.fileManager.renameFile(f, target);
+      if (sess && base !== old) { const A = E.c.files().find((x) => x.basename === 'Achievements'); if (A && (await this.app.vault.cachedRead(A)).includes(`[[${old}]]`)) await this.app.vault.process(A, (t) => t.split(`[[${old}]]`).join(`[[${base}]]`)); } // Obsidian does not follow links inside blocks
+    }, this.isNew ? 'Done' : 'Save');
+  }
+  plugin() { return this.E.plugin; }
+}
+
+class QuoteModal extends FormModal {
+  constructor(E, file, q) { super(E.app); this.E = E; this.file = file; this.q = q; }
+  onOpen() {
+    const E = this.E, c = this.contentEl, q = this.q; this.modalEl.addClass('ale-modal'); this.titleEl.setText(q ? 'Quote' : 'New quote'); const S = sessNames(E);
+    const text = this.area(c, 'What was said', q ? q.text : '', 'Trust me, I know a guy.', 2); setTimeout(() => text.el.focus(), 40); const pcs = pcNames(E), who = this.pick(c, 'Who said it', { names: noteNames(E, 'pc', 'npc'), quick: pcs, value: q && q.who ? [q.who] : [] }), at = this.pick(c, 'When', { names: S, quick: S.slice(0, 2), value: q ? (q.sess ? [q.sess] : []) : S.slice(0, 1) });
+    const write = async () => { const n = { text: text().replace(/^["“„\s]+|["”“\s]+$/g, ''), who: who()[0] || '', sess: at()[0] || '' }; if (!n.text) throw new Error('What was said?'); const line = quoteLine(n); await this.app.vault.process(this.file, (t) => { if (!q) return t.replace(/\n[-*]\s*$/, '').replace(/\s*$/, '\n') + line + '\n'; const L = t.split('\n'), i = L.indexOf(q.line); if (i < 0) throw new Error('Somebody changed this quote in the meantime. Please open it again.'); L[i] = line; return L.join('\n'); }); };
+    this.foot(write, 'Save', q ? [['Delete', async () => { if (!(await confirm(this.app, 'Delete this quote?', '"' + q.text + '"', 'Delete'))) return; await this.app.vault.process(this.file, (t) => { const L = t.split('\n'), i = L.indexOf(q.line); if (i >= 0) L.splice(i, 1); return L.join('\n'); }); this.close(); }, 'mod-warning']] : []);
+  }
+}
+
+class AchModal extends FormModal {
+  constructor(E, file, a) { super(E.app); this.E = E; this.file = file; this.a = a; }
+  onOpen() {
+    const E = this.E, c = this.contentEl, a = this.a; this.modalEl.addClass('ale-modal'); this.titleEl.setText(a ? 'Achievement' : 'New achievement'); const S = sessNames(E);
+    const name = this.line(c, 'Name', a && a.name, 'Not my circus'), desc = this.line(c, 'What for', a && a.what, 'Walk away from a fight that Morgo started'); if (!a) setTimeout(() => name.el.focus(), 40);
+    let icon = (a && a.icon) || 'trophy'; const g = h('div', 'ale-icons', this.box(c, 'Icon')), draw = () => { g.innerHTML = ''; (ACH_ICONS.includes(icon) ? ACH_ICONS : [icon, ...ACH_ICONS]).forEach((x) => { const b = h('button', x === icon ? 'is-on' : '', g); b.type = 'button'; b.title = x; setIco(b, x); b.onclick = () => { icon = x; draw(); }; }); }; draw();
+    const got = this.toggle(c, 'We have earned it', a && !!a.got), w = h('div', '', c), at = this.pick(w, 'When', { names: S, quick: S.slice(0, 2), value: a && a.got ? [plain(a.got)] : S.slice(0, 1) }), show = () => { w.style.display = got() ? '' : 'none'; }; got.el.onchange = show; show();
+    const clean = (x) => x.replace(/\|/g, '/').replace(/\s+/g, ' ').trim(), change = (fn) => this.app.vault.process(this.file, (t) => { const L = t.split('\n'), i = L.findIndex((l) => /^```althas-achievements\s*$/.test(l)); if (i < 0) throw new Error('The achievements page has no althas-achievements block.'); let j = i + 1; while (j < L.length && !/^```/.test(L[j])) j++; const k = a ? L.indexOf(a.line, i) : -1; if (a && (k < 0 || k > j)) throw new Error('Somebody changed this one in the meantime. Please open it again.'); fn(L, k, j); return L.join('\n'); });
+    this.foot(async () => { const n = clean(name()); if (!n) throw new Error('It needs a name.'); const s = got() ? at()[0] : '', line = `${n} | ${clean(desc())} | ${icon} | ${got() ? (s ? `[[${s}]]` : 'earned') : ''}`.trimEnd(); await change((L, k, j) => { if (a) L[k] = line; else L.splice(j, 0, line); }); }, 'Save', a ? [['Delete', async () => { if (!(await confirm(this.app, 'Delete this achievement?', a.name, 'Delete'))) return; await change((L, k) => L.splice(k, 1)); this.close(); }, 'mod-warning']] : []);
+  }
+}
+
+class Edit {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.f = plugin.features; }
+  head(text) { const y = (text.match(/^---\n([\s\S]*?)\n---/) || [])[1]; try { return (y && obsidian.parseYaml(y)) || {}; } catch (e) { return {}; } }
+  can(type) { return Object.prototype.hasOwnProperty.call(FORMS, type || ''); }
+  open(f, isNew) { new NoteModal(this, f, isNew).open(); }
+  // the note is there but Obsidian has not read its properties yet
+  async fresh(f) { for (let i = 0; i < 30 && !this.c.fm(f); i++) await new Promise((r) => setTimeout(r, 60)); if (this.can((this.c.fm(f) || {}).type)) this.open(f, true); }
+  button(f, type, box) { if (!this.can(type)) return; const b = h('a', 'alt-edit-btn', box, '@pencil Edit'); b.title = 'Change this without the properties'; b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); this.open(f); }; }
+  async setHolder(f, v) { await this.app.fileManager.processFrontMatter(f, (x) => { x.holder = v ? `[[${v}]]` : null; }); }
+  holderMenu(f, e) {
+    e.preventDefault(); e.stopPropagation(); const m = new obsidian.Menu(), cur = plain((this.c.fm(f) || {}).holder); for (const n of pcNames(this)) m.addItem((i) => i.setTitle(n).setIcon('user').setChecked(n === cur).onClick(() => this.setHolder(f, n)));
+    m.addItem((i) => i.setTitle('Nobody').setIcon('package').setChecked(!cur).onClick(() => this.setHolder(f, ''))); m.addSeparator(); m.addItem((i) => i.setTitle('Someone else, or change more …').setIcon('pencil').onClick(() => this.open(f))); m.showAtMouseEvent(e);
+  }
+  // a session without live notes
+  async newSession() {
+    const S = this.c.sessions(), last = S[S.length - 1], n = last ? last.n + 1 : 1, num = String(n).padStart(2, '0'), shared = this.c.sharedRoot(); if (shared === null) { new Notice('Shared folder not found'); return; } const dir = last && last.f.parent ? last.f.parent.path : this.c.join(shared, '01 Sessions'); await this.c.ensureFolder(dir); const base = `Session ${num}`;
+    let t = `---\ntype: session\nsession: ${n}\nfc-calendar: Althas\nfc-date: ${this.c.todayIngame() || ''}\nfc-category: sessions\nfc-display-name: Session ${n}\ndate: ${today()}\nlocation:\nnpcs: []\nquests: []\nsummary:\ntags:\n  - session\n---\n# ${base}\n\n`; if (last) t += `> [!quote]- Previously on… [[${last.f.basename}]]\n` + (last.fm.summary ? `> **${last.fm.summary}**\n>\n` : '') + `> ![[${last.f.basename}#Hooks & open threads]]\n\n`;
+    const f = await this.app.vault.create(this.c.uniquePath(dir, base), t + '## Recap\n- \n\n## What happened\n- \n\n## Loot / gold\n- \n\n## Hooks & open threads\n- \n'); await this.app.workspace.getLeaf(false).openFile(f); await this.fresh(f);
+  }
+  quotesFile(ctx) { return (ctx && this.app.vault.getAbstractFileByPath(ctx.sourcePath)) || this.c.files().find((f) => f.basename === 'Quotes') || null; }
+  addQuote() { const f = this.quotesFile(); if (f) new QuoteModal(this, f).open(); else new Notice('No note called "Quotes" found.'); }
+  who(p, name) { const f = [...this.f.sharedOf('pc'), ...this.f.sharedOf('npc')].find((x) => x.basename.toLowerCase() === name.toLowerCase() || String((this.c.fm(x) || {}).character_name || '').toLowerCase() === name.toLowerCase()); if (f) this.f.face(p, f, 'is-xs'); else { const d = h('div', 'alf-face is-initials is-xs', p, this.f.initials(name)); d.style.setProperty('--h', hue(name)); } }
+  quotesBlock(source, el, ctx) {
+    const box = h('div', 'alq', el); let sig = '', only = '';
+    const draw = async () => {
+      const f = this.quotesFile(ctx); if (!f) return; const t = (await this.app.vault.cachedRead(f)).replace(/^---\n[\s\S]*?\n---\n?/, ''), Q = t.split('\n').map(quoteParse).filter(Boolean).reverse(), s = JSON.stringify([Q, only, [...this.f.sharedOf('pc'), ...this.f.sharedOf('npc')].map((x) => this.f.portraitOf(x))]); if (s === sig) return; sig = s; box.innerHTML = '';
+      const count = new Map(); Q.forEach((q) => { if (q.who) count.set(q.who, (count.get(q.who) || 0) + 1); }); if (only && !count.has(only)) only = ''; const bar = h('div', 'alq-bar', box), add = h('button', 'alt-action is-primary', bar); setIco(add, 'plus'); h('span', '', add, 'Add a quote'); add.onclick = () => new QuoteModal(this, f).open();
+      if (count.size > 1) [['', 'Everyone', Q.length], ...[...count].sort((a, b) => b[1] - a[1]).map(([n, k]) => [n, n, k])].forEach(([v, l, k]) => { const b = h('button', 'ale-chip' + (v === only ? ' is-on' : ''), bar, `${l} ${k}`); b.onclick = () => { only = v; draw(); }; });
+      const g = h('div', 'alq-grid', box); Q.filter((q) => !only || q.who === only).forEach((q) => { const d = h('div', 'alq-card', g); h('div', 'alq-t', d, q.text); const b = h('div', 'alq-by', d); if (q.who) this.who(b, q.who); const n = h('div', '', b); if (q.who) h('b', '', n, q.who); if (q.sess) { const a = h('a', '', n, q.sess.split('/').pop()); a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); this.f.go(q.sess, e); }; } const p = h('button', 'alq-edit', d, '@pencil'); p.title = 'Change'; p.onclick = () => new QuoteModal(this, f, q).open(); });
+      if (!Q.length) h('div', 'all-empty', box, 'Nobody has said anything memorable yet.');
+    };
+    this.f.live(el, ctx, () => { draw().catch(console.error); });
+  }
+  install() {
+    const p = this.plugin; p.registerMarkdownCodeBlockProcessor('althas-quotes', (s, el, ctx) => this.quotesBlock(s, el, ctx)); p.addCommand({ id: 'add-quote', name: 'Add a quote', callback: () => this.addQuote() }); p.addCommand({ id: 'new-session', name: 'Write a session (without live notes)', callback: () => this.newSession().catch(console.error) });
+    p.addCommand({ id: 'edit-note', name: 'Change this note with a form', checkCallback: (chk) => { const f = this.app.workspace.getActiveFile(), ok = f && !this.c.isTemplate(f) && this.can((this.c.fm(f) || {}).type); if (!chk && ok) this.open(f); return !!ok; } });
+  }
+}
+
+// ===================== Althas calendar: the next session as a Google invitation or as a calendar to subscribe to =====================
+const icsText = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
+const icsFold = (l) => { const te = new TextEncoder(); let out = '', n = 0; for (const c of l) { const k = te.encode(c).length; if (n + k > 73) { out += '\r\n '; n = 1; } out += c; n += k; } return out; };
+// wall clock in a time zone -> UTC
+function zoneUtc(day, time, zone) {
+  const [Y, M, D] = day.split('-').map(Number), [H, I] = time.split(':').map(Number), want = Date.UTC(Y, M - 1, D, H, I), at = (t) => { const p = {}; new Intl.DateTimeFormat('en-GB', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(new Date(t)).forEach((x) => { p[x.type] = Number(x.value); }); return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute); };
+  let t = want; for (let i = 0; i < 2; i++) t += want - at(t); return new Date(t);
+}
+const compact = (d) => d.toISOString().replace(/[-:]|\.\d{3}/g, '');
+class Cal {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; }
+  get sync() { return this.plugin.sync; }
+  next() {
+    const fm = this.c.fm(this.c.partyHome()) || {}, day = String(fm.next_session || '').slice(0, 10); if (!/^\d{4}-\d\d-\d\d$/.test(day)) return null; const time = /^\d\d:\d\d$/.test(fm.next_time || '') ? fm.next_time : '', S = this.c.sessions(), n = S.length ? S[S.length - 1].n + 1 : 1;
+    return { day, time, hours: Number(fm.next_hours) || 4, place: String(fm.next_place || ''), zone: fm.next_zone || Intl.DateTimeFormat().resolvedOptions().timeZone, title: `Daggerheart: session ${n}`, about: fm.campaign ? String(fm.campaign) : '' };
+  }
+  span(e) { if (!e.time) { const d = new Date(e.day + 'T00:00:00Z'), z = new Date(d.getTime() + 864e5); return [compact(d).slice(0, 8), compact(z).slice(0, 8)]; } const a = zoneUtc(e.day, e.time, e.zone); return [compact(a), compact(new Date(a.getTime() + e.hours * 36e5))]; }
+  google(e, guests) { const q = new URLSearchParams({ action: 'TEMPLATE', text: e.title, dates: this.span(e).join('/') }); if (e.time) q.set('ctz', e.zone); if (e.about) q.set('details', e.about); if (e.place) q.set('location', e.place); if (guests.length) q.set('add', guests.join(',')); return 'https://calendar.google.com/calendar/render?' + q; }
+  ics(e, id, stamp) {
+    const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Althas//Obsidian//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Daggerheart', 'REFRESH-INTERVAL;VALUE=DURATION:PT2H', 'X-PUBLISHED-TTL:PT2H'];
+    if (e) { const [a, b] = this.span(e), v = e.time ? '' : ';VALUE=DATE'; L.push('BEGIN:VEVENT', `UID:next-${id.slice(0, 16)}@althas`, 'DTSTAMP:' + stamp, 'LAST-MODIFIED:' + stamp, 'SEQUENCE:' + Math.floor(Date.UTC(+stamp.slice(0, 4), stamp.slice(4, 6) - 1, +stamp.slice(6, 8), +stamp.slice(9, 11), +stamp.slice(11, 13)) / 6e4 - 29e6), `DTSTART${v}:${a}`, `DTEND${v}:${b}`, 'SUMMARY:' + icsText(e.title)); if (e.about) L.push('DESCRIPTION:' + icsText(e.about)); if (e.place) L.push('LOCATION:' + icsText(e.place)); L.push('END:VEVENT'); }
+    return L.concat('END:VCALENDAR', '').map(icsFold).join('\r\n');
+  }
+  get ready() { const s = this.sync; return !!(s && s.on && s.ready && s.desk && s.crypto); }
+  get on() { return this.ready && !!this.sync.desk.get('cal'); }
+  async id() { return (await this.sync.crypto.name('calendar')).slice(0, 40); }
+  async address() { return `${this.sync.host}/cal/${await this.id()}.ics`; }
+  async put(text) { const s = this.sync; try { await s.web(`/cal/${await this.id()}.ics`, 'PUT', new TextEncoder().encode(text).buffer); } catch (e) { throw new Error(/ 404$/.test(e.message) ? 'The storage is too old for this. Update it on Cloudflare first.' : 'The storage did not answer. Try again in a moment.'); } }
+  async send(force) {
+    if (!this.ready || (!force && !this.on)) return; const e = this.next(), h0 = JSON.stringify(e), was = this.sync.desk.get('cal'); if (!force && was && was.h === h0) return; await this.put(this.ics(e, await this.id(), compact(new Date()))); this.sync.tell('cal', { h: h0 });
+  }
+  async stop() { await this.put(''); this.sync.tell('cal', null); }
+  later() { clearTimeout(this._t); this._t = setTimeout(() => this.send().catch((e) => console.warn('Althas calendar', e)), 3000 + Math.random() * 5000); }
+  install() { const p = this.plugin; p.registerEvent(this.app.metadataCache.on('changed', (f) => { if (f.basename === 'Home (Party)' || (this.c.fm(f) || {}).type === 'session') this.later(); })); p.register(() => clearTimeout(this._t)); this.sync.watchers.add(() => { if (this.sync.status === 'live' && !this._once) { this._once = true; this.later(); } }); p.addCommand({ id: 'next-session', name: 'Next session: date and invitation', callback: () => new NextModal(this).open() }); }
+}
+class NextModal extends FormModal {
+  constructor(cal) { super(cal.app); this.cal = cal; }
+  onOpen() {
+    const c = this.contentEl, C = this.cal, fm = C.c.fm(C.c.partyHome()) || {}; this.modalEl.addClass('ale-modal'); this.titleEl.setText('When do we play next?');
+    const r = h('div', 'ale-row', c), day = this.day(r, 'Day', fm.next_session), t = h('input', 'ale-in', this.box(r, 'From')), n = h('input', 'ale-in', this.box(r, 'Hours')); t.type = 'time'; t.value = fm.next_time || ''; n.type = 'number'; n.min = 1; n.max = 24; n.step = 0.5; n.value = Number(fm.next_hours) || 4; const place = this.line(c, 'Where', fm.next_place, 'At Paul\'s, or a link');
+    const save = async () => { if (!day()) throw new Error('Pick a day first.'); await C.c.setNextSession(day(), { next_time: t.value || null, next_hours: t.value ? Number(n.value) || 4 : null, next_place: place() || null, next_zone: t.value ? Intl.DateTimeFormat().resolvedOptions().timeZone : null }); }, now = () => { const e = C.next() || { title: 'Daggerheart', about: String(fm.campaign || '') }; return Object.assign(e, { day: day(), time: t.value, hours: Number(n.value) || 4, place: place(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }); };
+    const err = h('div', 'ale-err', c), run = (fn) => async () => { err.textContent = ''; try { await fn(); } catch (e) { err.textContent = e.message; } }, act = (p, ic, l, fn, cta) => { const b = h('button', 'alt-action' + (cta ? ' is-primary' : ''), p); b.type = 'button'; setIco(b, ic); h('span', '', b, l); b.onclick = run(fn); return b; };
+    const A = h('div', 'ale-part', c); h('h4', '', A, 'Invite everybody'); const mails = this.line(A, '', C.plugin.settings.guests || '', 'paul@…, jonas@…'); h('p', 'ale-soft', A, 'The e-mail addresses stay on this computer. Google Calendar opens with everything filled in, there you press Save and Send.');
+    act(h('div', 'alt-actions', A), 'calendar-plus', 'Invite with Google Calendar', async () => { const G = mails().split(/[\s,;]+/).filter(Boolean), bad = G.find((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)); if (bad) throw new Error(`"${bad}" is not an e-mail address.`); await save(); C.plugin.settings.guests = G.join(', '); await C.plugin.saveSettings(); window.open(C.google(now(), G)); });
+    const B = h('div', 'ale-part', c), sub = async () => {
+      B.innerHTML = ''; h('h4', '', B, 'Or subscribe once'); if (!C.ready) { h('p', 'ale-soft', B, 'For this you have to be connected to the party (the cloud at the bottom right).'); return; }
+      if (!C.on) { h('p', 'ale-soft', B, 'One address for the whole party. Whoever subscribes always has the next session in their calendar. Day, time and place are then readable for anybody who knows the address, the notes stay encrypted.'); act(h('div', 'alt-actions', B), 'rss', 'Make the address', async () => { if (day()) await save(); await syncWait(400); await C.send(true); await sub(); }); return; }
+      const url = await C.address(), web = url.replace(/^https?:/, 'webcal:'); h('p', 'ale-soft', B, 'Everybody subscribes once. After that new dates arrive by themselves. Google looks for changes only a few times a day.'); const row = h('div', 'alt-actions', B);
+      act(row, 'copy', 'Copy address', async () => { await navigator.clipboard.writeText(url); new Notice('Address copied. Send it to the others.'); }, true); act(row, 'calendar-plus', 'Google', () => { window.open('https://calendar.google.com/calendar/r?cid=' + encodeURIComponent(web)); }); act(row, 'calendar', 'Apple, Outlook', () => { window.open(web); }); const off = act(row, 'x', 'Turn off', async () => { await C.stop(); await sub(); }); off.classList.add('is-link');
+    }; sub().catch(console.error);
+    this.foot(save, 'Save', fm.next_session ? [['No date', async () => { await C.c.setNextSession(''); this.close(); }]] : []);
+  }
+}
+
 module.exports = AlthasMapPlugin;
-module.exports._test = { parseData, serialize, writeBlock, ensureDefaults, MapView, fmtDate, Companion, FinishModal, DateModal, KindModal, Features, More, Table, Lists, Frame, Web, Persona, Mood, Scheme, Tidy, Briefs, QuickModal, Sync, SyncModal, ShareModal, parseInvite, syncApplyDiff, addUnder, ttsTile, ttsObj, ttsBanner, ttsScribe, ttsLetter, ttsImage, TTS_BASE, LUA_LETTER, LUA_SCRIBE, CHAR_ICONS, PosterModal, SellModal };
+module.exports._test = { secGet, secSet, quoteParse, quoteLine, zoneUtc, Cal, parseData, serialize, writeBlock, ensureDefaults, MapView, fmtDate, Companion, FinishModal, DateModal, KindModal, Features, More, Table, Lists, Frame, Web, Persona, Mood, Scheme, Tidy, Briefs, QuickModal, Sync, SyncModal, ShareModal, parseInvite, syncApplyDiff, addUnder, ttsTile, ttsObj, ttsBanner, ttsScribe, ttsLetter, ttsImage, TTS_BASE, LUA_LETTER, LUA_SCRIBE, CHAR_ICONS, PosterModal, SellModal };

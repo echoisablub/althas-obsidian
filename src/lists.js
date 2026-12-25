@@ -3,16 +3,17 @@ class Lists {
   constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.f = plugin.features; }
   row(p, o) {
     const r = h('div', 'all-row' + (o.f || o.go ? ' is-link' : ''), p); if (o.face) this.f.face(r, o.face, 'is-xs'); else setIco(h('span', 'all-ico', r), o.icon || 'dot'); const t = h('div', 'all-t', r); h('div', 'all-n', t, o.name); if (o.sub) h('div', 'all-s', t, o.sub);
-    for (const [x, tone] of o.tags || []) if (x) this.c.badge(r, x, tone); if (o.f || o.go) r.onclick = (e) => (o.go ? o.go(e) : this.f.go(o.f, e)); return r;
+    if (o.edit) { const b = h('button', 'all-edit', r, '@pencil'); b.title = 'Change'; b.onclick = (e) => { e.stopPropagation(); this.plugin.edit.open(o.f); }; }
+    for (const [x, tone] of o.tags || []) if (x) { const b = this.c.badge(r, x, tone); if (o.tap) { b.classList.add('is-tap'); b.title = 'Give it to someone else'; b.onclick = o.tap; } } if (o.f || o.go) r.onclick = (e) => (o.go ? o.go(e) : this.f.go(o.f, e)); return r;
   }
   data(kind, from) {
     const C = this.c, F = this.f, fm = (f) => C.fm(f) || {}, S = (t) => F.sharedOf(t), P = (t) => F.privateOf(t, from), byName = (a, b) => a.basename.localeCompare(b.basename), join = (...a) => a.map((x) => plain(x)).filter(Boolean).join(' · '), sess = C.sessions();
-    const sRow = (s) => ({ f: s.f, icon: 'dices', name: s.f.basename, sub: join(s.fm.summary), tags: [[fmtDay(s.fm['fc-date']) || String(s.fm.date || ''), 'mute']] });
+    const sRow = (s) => ({ f: s.f, edit: true, icon: 'dices', name: s.f.basename, sub: join(s.fm.summary), tags: [[fmtDay(s.fm['fc-date']) || String(s.fm.date || ''), 'mute']] });
     switch (kind) {
       case 'last-session': return { rows: sess.slice(-1).map(sRow), empty: 'The first session is still to come.' };
-      case 'sessions': return { rows: sess.slice().reverse().map(sRow), empty: 'No sessions yet.' };
-      case 'leads': return { rows: S('quest').filter((f) => /^open/i.test(String(fm(f).status || 'open').trim())).sort(byName).map((f) => ({ f, icon: 'compass', name: f.basename, sub: join(plain(fm(f).giver) && 'from ' + plain(fm(f).giver), plain(fm(f).reward) && 'reward: ' + plain(fm(f).reward)) })), empty: 'No open leads.', add: 'quest' };
-      case 'loot': return { rows: S('item').sort(byName).map((f) => ({ f, icon: 'gem', name: f.basename, sub: join(fm(f).value), tags: [[plain(fm(f).holder) || 'nobody carries it', plain(fm(f).holder) ? 'good' : 'warn']] })), empty: 'Your pockets are empty.', add: 'item' };
+      case 'sessions': return { rows: sess.slice().reverse().map(sRow), empty: 'No sessions yet.', add: 'session' };
+      case 'leads': return { rows: S('quest').filter((f) => /^open/i.test(String(fm(f).status || 'open').trim())).sort(byName).map((f) => ({ f, edit: true, icon: 'compass', name: f.basename, sub: join(plain(fm(f).giver) && 'from ' + plain(fm(f).giver), plain(fm(f).reward) && 'reward: ' + plain(fm(f).reward)) })), empty: 'No open leads.', add: 'quest' };
+      case 'loot': return { rows: S('item').sort(byName).map((f) => ({ f, edit: true, tap: (e) => this.plugin.edit.holderMenu(f, e), icon: 'gem', name: f.basename, sub: join(fm(f).value), tags: [[plain(fm(f).holder) || 'nobody carries it', plain(fm(f).holder) ? 'good' : 'warn']] })), empty: 'Your pockets are empty.', add: 'item' };
       case 'letters': return { rows: S('letter').sort(byName).map((f) => ({ f, icon: fm(f).sealed === true ? 'mail' : 'mail-open', name: f.basename, sub: join(plain(fm(f).from) && 'from ' + plain(fm(f).from)), tags: [[fm(f).sealed === true ? 'sealed' : '', 'warn']] })), empty: 'No letters.', add: 'letter' };
       case 'owed-to-me': case 'i-owe': { const mine = kind === 'owed-to-me'; return { rows: P('favour').filter((f) => fm(f).redeemed !== true && /they owe/i.test(fm(f).direction || '') === mine).map((f) => ({ f, icon: mine ? 'handshake' : 'hand-coins', name: plain(fm(f).who) || f.basename, sub: join(plain(fm(f).who) ? f.basename : ''), tags: [[fm(f).size, fm(f).size === 'life debt' ? 'bad' : 'info']] })), empty: mine ? 'Nobody owes you anything.' : 'You owe nobody. Suspicious.', add: 'favour' }; }
       case 'rumors': return { rows: P('rumor').filter((f) => !asList(fm(f).sold_to).length).map((f) => ({ f, icon: 'message-circle-question', name: f.basename, sub: join(plain(fm(f).source) && 'from ' + plain(fm(f).source)), tags: [[fm(f).value ? (/^\d+$/.test(String(fm(f).value)) ? fm(f).value + ' handfuls' : fm(f).value) : '', 'warn']] })), empty: 'Nothing to sell right now.', add: 'rumor' };
@@ -31,7 +32,7 @@ class Lists {
       const D = this.data(kind, ctx.sourcePath); if (!D) { box.textContent = `Unknown list "${kind}".`; return; } const s = JSON.stringify([(D.rows || []).map((r) => [r.f && r.f.path, r.name, r.sub, r.tags]), (D.faces || []).map((x) => [x.f.path, x.sub, x.tag, this.f.portraitOf(x.f)]), all]); if (s === sig) return; sig = s; box.innerHTML = '';
       if (D.faces) { const g = h('div', 'all-faces', box); D.faces.forEach((x) => { const w = h('div', 'all-face', g); this.f.face(w, x.f); h('div', 'all-n', w, x.f.basename); if (x.sub) h('div', 'all-s', w, x.sub); if (x.tag) this.c.badge(w, x.tag); w.onclick = (e) => this.f.go(x.f, e); }); }
       else { D.rows.slice(0, all ? 999 : max).forEach((r) => this.row(box, r)); if (D.rows.length > max) { const m = h('button', 'alm-quiet', box, all ? 'Show less' : `Show all ${D.rows.length}`); m.onclick = () => { all = !all; draw(); }; } }
-      if (!(D.rows || D.faces).length) h('div', 'all-empty', box, D.empty); if (D.add) { const a = h('button', 'all-add', box, '@plus'); a.title = KINDS_NEW[D.add].label.replace(' (private)', ''); a.onclick = () => this.c.quickNew(D.add); }
+      if (!(D.rows || D.faces).length) h('div', 'all-empty', box, D.empty); if (D.add) { const a = h('button', 'all-add', box, '@plus'); const S = D.add === 'session'; a.title = S ? 'Write a session' : KINDS_NEW[D.add].label.replace(' (private)', ''); a.onclick = () => (S ? this.plugin.edit.newSession().catch(console.error) : this.c.quickNew(D.add)); }
     };
     this.f.live(el, ctx, draw);
   }

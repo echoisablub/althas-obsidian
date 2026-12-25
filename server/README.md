@@ -1,6 +1,6 @@
 # Althas Sync storage
 
-A tiny storage that keeps one shared folder of an Obsidian vault in sync for a small group, live. It only ever sees encrypted data: the key is part of the invite and never reaches it.
+A tiny storage that keeps one shared folder of an Obsidian vault in sync for a small group, live. It only ever sees encrypted data: the key is part of the invite and never reaches it. The one exception is optional: if the party turns on the calendar, day, time and place of the next session lie here readable, at an address nobody can guess.
 
 ## Option 1: Cloudflare (free plan, no computer has to stay on)
 
