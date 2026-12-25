@@ -389,6 +389,9 @@ class Sync {
   }
   offer() { // asked once, when there is a DM and a private folder
     const c = this.config(), d = this.dm(); if (!c || c.asked || !d || this.isDm() || this.meDm() || this.asking || this.myRoom() || this.c.privateRoot() === null || !this.c.settled()) return;
+    const wish = this.plugin.settings.shareDm; // answered when the private area was made
+    if (wish === false) { c.asked = true; this.setConfig(c); return; }
+    if (wish === true) { this.asking = true; this.shareMine().then(() => new Notice('The DM can see your private area now, the other players cannot. To change it, click the cloud at the bottom right.', 10000)).catch((e) => { console.warn('Althas sync', e); this.later('desk', 60000, () => this.deskWork()); }).then(() => { this.asking = false; }); return; }
     this.asking = true; this.number(d.pub).then((n) => new ShareModal(this, n).open());
   }
 
@@ -468,7 +471,7 @@ class ShareModal extends Modal {
     c.createEl('p', { text: 'The DM can then read ' + s.c.privateRoot() + ' live, and write there, for example to slip you a note. The other players see nothing of it.' });
     c.createEl('p', { cls: 'alx-soft', text: 'Number of the DM: ' + this.n + '. Ask the DM to read out the number in the Sync window, it must be the same.' });
     const no = async () => { const k = s.config(); k.asked = true; await s.setConfig(k); this.close(); };
-    new Setting(c).addButton((b) => b.setButtonText('Keep it private').onClick(no)).addButton((b) => b.setButtonText('Share with the DM').setCta().onClick(async () => { b.setDisabled(true); try { await s.shareMine(); new Notice('The DM can see your private folder now. You can take it back in the Sync window.', 8000); this.close(); } catch (e) { new Notice(e.message || String(e), 8000); b.setDisabled(false); } }));
+    new Setting(c).addButton((b) => b.setButtonText('Keep it private').onClick(no)).addButton((b) => b.setButtonText('Share with the DM').setCta().then((x) => setTimeout(() => x.buttonEl.focus(), 30)).onClick(async () => { b.setDisabled(true); try { await s.shareMine(); new Notice('The DM can see your private folder now. You can take it back in the Sync window.', 8000); this.close(); } catch (e) { new Notice(e.message || String(e), 8000); b.setDisabled(false); } }));
   }
   onClose() { this.s.asking = false; }
 }

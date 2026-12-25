@@ -1,8 +1,9 @@
 // ===================== Althas tidy: what is new, quick note, slim sidebar =====================
 const QUICK = [ // [kind, icon, label, heading in the live note, what to type first, private]
   ['happened', 'scroll-text', 'Happened', 'What happened', ''], ['people', 'user', 'Person', 'People', '@'], ['places', 'map-pin', 'Place', 'Places', '#'], ['leads', 'compass', 'Lead', 'Leads & quests', '!'], ['loot', 'gem', 'Loot', 'Loot / gold', '$'],
-  ['quotes', 'quote', 'Quote', 'Quotes', '"'], ['questions', 'circle-help', 'Question', 'Questions for next time', '?'], ['rumors', 'message-circle-question', 'Rumor', 'Rumors & secrets (private)', '~'], ['favours', 'handshake', 'Favour', 'Favours (private)', '='],
+  ['quotes', 'quote', 'Quote', 'Quotes', '"'], ['questions', 'circle-help', 'Question', 'Questions for next time', '?'], ['rumors', 'message-circle-question', 'Rumor', 'Rumors & secrets (private)', '~'], ['favours', 'handshake', 'Favour', 'Favours (private)', '='], ['own', 'lock', 'Just for me', 'Just for me', '~'],
 ];
+const quickKinds = (c) => { const t = c.trader(); return QUICK.filter((q) => (t ? q[0] !== 'own' : !/^(rumors|favours)$/.test(q[0]))); };
 const addUnder = (text, re, head, line) => { const L = text.split('\n'); let i = L.findIndex((l) => /^#{2,3}\s/.test(l) && re.test(l)); if (i < 0) return text.replace(/\s*$/, '\n\n') + `## ${head}\n- ${line}\n`; let j = L.findIndex((l, k) => k > i && /^#{1,3}\s/.test(l)); if (j < 0) j = L.length; while (j > i + 1 && /^\s*(?:-\s*)?$/.test(L[j - 1])) L.splice(--j, 1); L.splice(j, 0, '- ' + line, ''); return L.join('\n'); };
 
 class Tidy {
@@ -46,7 +47,7 @@ class Tidy {
   }
   async addQuick(kind, text) {
     const K = QUICK.find((q) => q[0] === kind) || QUICK[0], f = await this.c.liveNote(); if (!f) return null; let t = this.link(text, K[0]); if (K[0] === 'quotes' && !/^["“„]/.test(t)) t = `"${t.replace(/"$/, '')}"`;
-    const re = { happened: /happened|passiert/i, people: /people/i, places: /place/i, leads: /lead/i, loot: /loot/i, quotes: /quote/i, questions: /question/i, rumors: /rumou?r/i, favours: /favou?r/i }[K[0]]; await this.app.vault.process(f, (s) => addUnder(s, re, K[3], t)); return f;
+    const re = { happened: /happened|passiert/i, people: /people/i, places: /place/i, leads: /lead/i, loot: /loot/i, quotes: /quote/i, questions: /question/i, rumors: /rumou?r/i, favours: /favou?r/i, own: /just for me/i }[K[0]]; await this.app.vault.process(f, (s) => addUnder(s, re, K[3], t)); return f;
   }
   quick() { new QuickModal(this).open(); }
 
@@ -74,11 +75,12 @@ class QuickModal extends Modal {
   onOpen() {
     const c = this.contentEl; c.addClass('alf-sell'); c.addClass('all-quick'); let kind = 'happened', hand = false; const inp = h('input', '', c); inp.type = 'text'; inp.placeholder = 'What just happened?'; const g = h('div', 'all-quick-k', c), B = {};
     const pick = (k) => { kind = k; for (const x in B) B[x].classList.toggle('is-active', x === k); };
-    for (const [k, ic, l, , ch] of QUICK) { const b = (B[k] = h('button', '', g, `@${ic} ${l}`)); b.title = ch ? `or start the line with ${ch}` : ''; b.tabIndex = -1; b.onmousedown = (e) => e.preventDefault(); b.onclick = () => { hand = true; pick(k); inp.focus(); }; } pick(kind);
-    inp.oninput = () => { if (hand) return; const q = QUICK.find((x) => x[4] && inp.value.startsWith(x[4])); pick(q ? q[0] : /\?\s*$/.test(inp.value) ? 'questions' : 'happened'); };
+    const QK = quickKinds(this.t.c);
+    for (const [k, ic, l, , ch] of QK) { const b = (B[k] = h('button', '', g, `@${ic} ${l}`)); b.title = ch ? `or start the line with ${ch}` : ''; b.tabIndex = -1; b.onmousedown = (e) => e.preventDefault(); b.onclick = () => { hand = true; pick(k); inp.focus(); }; } pick(kind);
+    inp.oninput = () => { if (hand) return; const q = QK.find((x) => x[4] && inp.value.startsWith(x[4])); pick(q ? q[0] : /\?\s*$/.test(inp.value) ? 'questions' : 'happened'); };
     h('div', 'alm-hint', c, 'Enter saves · Shift+Enter saves and keeps writing · Tab changes the kind');
-    const save = async (stay) => { let v = inp.value.trim(); const q = QUICK.find((x) => x[0] === kind); if (q[4] && q[4] !== '"' && v.startsWith(q[4])) v = v.slice(1).trim(); if (!v) return; inp.value = ''; try { const f = await this.t.addQuick(kind, v); if (!f) { inp.value = v; return; } if (stay) { new Notice('Noted.'); hand = false; pick('happened'); } else { this.close(); new Notice(`Noted in ${f.basename}`); } } catch (e) { console.error(e); inp.value = v; new Notice('Could not save the note'); } };
-    inp.onkeydown = (e) => { if (e.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); save(e.shiftKey); } else if (e.key === 'Tab') { e.preventDefault(); hand = true; const i = QUICK.findIndex((x) => x[0] === kind); pick(QUICK[(i + (e.shiftKey ? QUICK.length - 1 : 1)) % QUICK.length][0]); } }; setTimeout(() => inp.focus(), 30);
+    const save = async (stay) => { let v = inp.value.trim(); const q = QK.find((x) => x[0] === kind); if (q[4] && q[4] !== '"' && v.startsWith(q[4])) v = v.slice(1).trim(); if (!v) return; inp.value = ''; try { const f = await this.t.addQuick(kind, v); if (!f) { inp.value = v; return; } if (stay) { new Notice('Noted.'); hand = false; pick('happened'); } else { this.close(); new Notice(`Noted in ${f.basename}`); } } catch (e) { console.error(e); inp.value = v; new Notice('Could not save the note'); } };
+    inp.onkeydown = (e) => { if (e.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); save(e.shiftKey); } else if (e.key === 'Tab') { e.preventDefault(); hand = true; const i = QK.findIndex((x) => x[0] === kind); pick(QK[(i + (e.shiftKey ? QK.length - 1 : 1)) % QK.length][0]); } }; setTimeout(() => inp.focus(), 30);
   }
   onClose() { this.contentEl.empty(); }
 }

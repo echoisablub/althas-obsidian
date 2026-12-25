@@ -131,7 +131,7 @@ class More {
   bondsBlock(source, el, ctx) {
     const cfg = this.f.conf(source), priv = /^(yes|true)$/i.test(cfg.private || ''), box = h('div', 'alm-bonds', el), TONES = [['warm', '#a6e3a1', 'heart'], ['owes', '#f9e2af', 'hand-coins'], ['doubt', '#fab387', 'eye'], ['tense', '#f38ba8', 'zap'], ['plain', '#89b4fa', 'link']];
     this.stored(el, ctx, 'althas-bonds-data', async (M, st, redraw) => {
-      box.innerHTML = ''; const P = this.f.sharedOf('pc').sort((a, b) => a.basename.localeCompare(b.basename)), me = P.find((p) => slug(p.basename) === slug(this.me())); if (P.length < 2) { box.textContent = 'Needs at least two character notes.'; return; }
+      box.innerHTML = ''; const P = this.f.sharedOf('pc').sort((a, b) => a.basename.localeCompare(b.basename)), me = P.find((p) => slug(p.basename) === slug(priv ? String(this.c.rootFor(ctx.sourcePath) || '').split('/').pop() : this.me())) || P.find((p) => slug(p.basename) === slug(this.me())); if (P.length < 2) { box.textContent = 'Needs at least two character notes.'; return; }
       for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
         const A = P[i], B = P[j]; if (priv && me && A !== me && B !== me) continue; const d = h('div', 'alm-bond', box), hd = h('div', 'alm-bond-h', d); this.f.face(hd, A, 'is-s'); setIco(h('span', 'alm-bond-l', hd), priv ? 'lock' : 'link'); this.f.face(hd, B, 'is-s'); h('div', 'alm-bond-n', d, `${A.basename} & ${B.basename}`);
         for (const [x, y] of [[A, B], [B, A]]) {
@@ -227,7 +227,7 @@ class More {
     const f = await this.app.vault.create(this.c.uniquePath(dir, safeName(n)), `---\n${yamlOf(KINDS_NEW.letter.fm(n))}\ntags:\n  - letter\n---\n# ${n}\n\n`); await this.app.workspace.getLeaf(false).openFile(f);
   }
   async makeCockpit() {
-    const root = this.c.privateRoot(); if (root === null) { new Notice('No private folder yet'); return; } const p = this.c.join(root, 'DM Cockpit.md');
+    const root = this.c.privateRoot(); if (root === null) { new Notice('No private folder yet'); return; } const home = this.c.files().find((f) => f.path.startsWith(root + '/') && (this.c.fm(f) || {}).type === 'home'); if (home && /^```althas-dm/m.test(await this.app.vault.cachedRead(home))) { this.c.open(home.path); return; } const p = this.c.join(root, 'DM Cockpit.md');
     if (!this.app.vault.getAbstractFileByPath(p)) await this.app.vault.create(p, DM_NOTE); this.c.open(p);
   }
 

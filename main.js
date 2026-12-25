@@ -1435,7 +1435,7 @@ class AlthasMapPlugin extends Plugin {
       box.textContent = `Map data – ${d.items.size} markings on ${d.layers.size || 3} layers by ${authors.size} people. Managed by the Althas Map plugin; edit on the map.`;
     });
     this.addSettingTab(new AlthasMapSettingTab(this.app, this));
-    this.companion = new Companion(this); this.features = new Features(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install(); this.lists = new Lists(this); this.lists.install(); this.tidy = new Tidy(this); this.tidy.install(); this.sync = new Sync(this); this.sync.install();
+    this.companion = new Companion(this); this.features = new Features(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install(); this.lists = new Lists(this); this.lists.install(); this.frame = new Frame(this); this.frame.install(); this.tidy = new Tidy(this); this.tidy.install(); this.sync = new Sync(this); this.sync.install();
     this.addCommand({ id: 'check-update', name: 'Check for plugin updates', callback: () => this.checkUpdate(true) });
     this.app.workspace.onLayoutReady(() => { setTimeout(() => this.checkUpdate(false), 15000); });
     this.registerInterval(window.setInterval(() => this.checkUpdate(false), 6 * 3600 * 1000));
@@ -1566,7 +1566,7 @@ const TYPE_INFO = {
   readme: { icon: 'book-open', label: 'Guide' }, setup: { icon: 'book-open', label: 'Guide' }, tool: { icon: 'dices', label: 'Tool' },
   secrets: { icon: 'lock', label: 'Spoilers' }, secret: { icon: 'lock', label: 'Secret' }, 'pc-private': { icon: 'drama', label: 'Private character notes' },
   'pc-story': { icon: 'scroll-text', label: 'Backstory' }, reputation: { icon: 'scale', label: 'Standing' }, moodboard: { icon: 'image', label: 'Moodboard' },
-  'party-note': { icon: 'users', label: 'Private note' }, 'npc-private': { icon: 'user', label: 'Private contact' }, note: { icon: 'scroll-text', label: 'Note' },
+  'party-note': { icon: 'users', label: 'Private note' }, 'npc-private': { icon: 'user', label: 'Private contact' }, note: { icon: 'scroll-text', label: 'Note' }, nations: { icon: 'flag', label: 'Five Banners Burning' }, 'dm-screen': { icon: 'shield', label: 'Rules at a glance' },
 };
 const NO_HEADER = new Set(['home', 'home-dm', 'briefing']); // these have their own big picture (althas-hero)
 // The picture a note gets when it has no `banner:` of its own. Names are files in Assets/Banners (without " Banner.jpg").
@@ -1575,7 +1575,7 @@ const ART = {
   event: 'Armistice', lore: 'Chronicle', quest: 'Night Quay', item: 'Old Ledger', rumor: 'Night Quay', favour: 'Card Sharps', contact: 'Card Sharps',
   countdown: 'Lightning Valley', live: 'Quotes', frame: 'Five Banners', map: 'Mapmaker', index: 'Chronicle', secrets: 'Alchemist', secret: 'Alchemist',
   'pc-private': 'Beacon Heights', 'pc-story': 'Moonlit Sea', reputation: 'Council', moodboard: 'Nysa', 'party-note': 'The Party', 'npc-private': 'Card Sharps',
-  letter: 'Old Ledger', clock: 'Lightning Valley', courier: 'Council', market: 'Card Sharps', readme: 'Quiet Harbour', setup: 'Quiet Harbour', tool: 'Quiet Harbour', note: 'Moonlit Sea',
+  letter: 'Old Ledger', clock: 'Lightning Valley', courier: 'Council', market: 'Card Sharps', readme: 'Quiet Harbour', setup: 'Quiet Harbour', tool: 'Quiet Harbour', note: 'Moonlit Sea', nations: 'Five Banners', 'dm-screen': 'Last Fortress',
 };
 const ART_PLACE = [[/port|harbou?r|dock|town|city|settlement|village/, 'Roseport'], [/fort|keep|castle|outpost|tower/, 'Last Fortress'], [/mount|peak|height|hill/, 'Mount Arvold'], [/forest|wood/, 'Sempiternal Woods'],
   [/lake|river/, 'Shimmerlake'], [/bay|cove|coast|headland/, 'Sunset Cove'], [/sea|ocean|sound/, 'Breakwater Sound'], [/isle|island/, 'Stonelayer Isle'], [/field|farm|plain/, 'Blessed Fields'], [/valley/, 'Lightning Valley'], [/ruin|temple|church|chapel/, 'Faintwatch']];
@@ -1609,6 +1609,7 @@ const KINDS_NEW = {
   favour: { label: 'Favour (private)', icon: 'handshake', priv: 'Favours', fm: () => ({ type: 'favour', who: '', direction: 'they owe me', size: 'small', since: today(), redeemed: false }), body: '## What happened\n- \n' },
   contact: { label: 'Contact (private)', icon: 'contact', priv: 'Contacts', fm: (n) => ({ type: 'contact', npc: `[[${n}]]`, faction: [], location: '', relationship: '', attitude: 'friendly', debt: '', status: 'alive' }), body: '## How I know them\n- \n' },
   countdown: { label: 'Countdown (private)', icon: 'hourglass', priv: 'Countdowns', fm: () => ({ type: 'countdown', nation: '', kind: '', progress: 0, size: 6, done: false }), body: '## What happens when it runs out\n- \n' },
+  mynpc: { label: 'My notes on an NPC (private)', icon: 'user-round', priv: 'NPCs', fm: (n) => ({ type: 'npc-private', about: `[[${n}]]` }), body: '## What I know\n- \n\n## What I think of them\n- \n' },
   secret: { label: 'Secret (private)', icon: 'lock', priv: 'Secrets', fm: () => ({ type: 'secret' }), body: '' },
 };
 const yamlOf = (o) => Object.entries(o).map(([k, v]) => Array.isArray(v) ? (v.length ? `${k}:\n` + v.map((x) => `  - ${JSON.stringify(x)}`).join('\n') : `${k}: []`) : `${k}: ${v === '' ? '' : typeof v === 'string' && /[\[:#{}"']|^\s|\s$/.test(v) ? JSON.stringify(v) : v}`).join('\n');
@@ -1625,7 +1626,7 @@ class KindModal extends Modal {
     const dinp = dwrap.createEl('input', { type: 'text' }); dinp.placeholder = 'In-game date, e.g. 5-01-15'; dinp.value = date; const dlab = dwrap.createDiv({ cls: 'alt-finish-date' });
     dinp.oninput = () => { date = dinp.value; dlab.setText(fmtDay(date)); }; dlab.setText(fmtDay(date));
     const grid = c.createDiv({ cls: 'alt-kind-grid' });
-    const groups = [['Party (Shared)', Object.keys(KINDS_NEW).filter((k) => KINDS_NEW[k].shared)], ['Private (only you)', Object.keys(KINDS_NEW).filter((k) => KINDS_NEW[k].priv)]];
+    const groups = [['Party (Shared)', Object.keys(KINDS_NEW).filter((k) => KINDS_NEW[k].shared)], ['Private (only you)', this.o.priv || Object.keys(KINDS_NEW).filter((k) => KINDS_NEW[k].priv)]];
     for (const [title, keys] of groups) {
       grid.createDiv({ cls: 'alt-kind-group', text: title });
       for (const k of keys) {
@@ -1669,6 +1670,12 @@ class Companion {
     }
     return null;
   }
+  // the private area a note belongs to: mine, or for the DM the one of the player whose folder it is in
+  rootFor(path) { const base = this.campaignRoot(), pre = base ? base + '/Players/' : 'Players/'; return path && path.startsWith(pre) && path.slice(pre.length).includes('/') ? pre + path.slice(pre.length).split('/')[0] : this.privateRoot(); }
+  // rumors, favours, contacts and countdowns are only offered to whoever keeps folders for them
+  trader() { const r = this.privateRoot(); return r === null || !!(this.findFolder(r, 'Rumors') || this.findFolder(r, 'Favours')); }
+  privKinds() { const t = this.trader(), r = this.privateRoot(); return Object.keys(KINDS_NEW).filter((k) => KINDS_NEW[k].priv && (k === 'secret' || (k === 'countdown' && r !== null && this.findFolder(r, 'Countdowns')) || (k === 'mynpc') !== t)); }
+  filesIn(root) { return root === null ? [] : this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(root + '/') && !this.isTemplate(f)); } // also a player's folder, which files() leaves out
   findFolder(root, name) {
     const r = this.app.vault.getAbstractFileByPath(root); if (!r || !r.children) return null;
     const want = String(name).toLowerCase();
@@ -1957,8 +1964,8 @@ class Companion {
   async heroBlock(source, el, ctx) {
     const cfg = {}; source.split('\n').forEach((l) => { const m = l.match(/^\s*([\w-]+)\s*:\s*(.+?)\s*$/); if (m) cfg[m[1].toLowerCase()] = m[2].replace(/^\[\[|\]\]$/g, ''); });
     const box = h('div', 'alt-hero', el);
-    const img = cfg.image && this.app.metadataCache.getFirstLinkpathDest(cfg.image, ctx.sourcePath);
-    if (img) box.style.backgroundImage = `url("${this.app.vault.getResourcePath(img)}")`;
+    const paint = () => { const img = cfg.image && this.app.metadataCache.getFirstLinkpathDest(cfg.image, ctx.sourcePath); if (img) box.style.backgroundImage = `url("${this.app.vault.getResourcePath(img)}")`; return !!img; };
+    if (!paint() && cfg.image) { const child = new obsidian.MarkdownRenderChild(el), name = cfg.image.split('/').pop(); child.registerEvent(this.app.vault.on('create', (f) => { if (f.name === name) setTimeout(paint, 300); })); ctx.addChild(child); }
     if (cfg.position) box.style.backgroundPosition = cfg.position;
     const inner = h('div', 'alt-hero-inner', box);
     if (cfg.kicker) h('div', 'alt-hero-kicker', inner, cfg.kicker);
@@ -1988,13 +1995,13 @@ class Companion {
     const render = () => {
       box.empty();
       const all = this.files().filter((f) => !this.isTemplate(f));
-      const shared = this.sharedRoot(), priv = this.privateRoot();
-      const of = (t, root) => all.filter((f) => (this.fm(f) || {}).type === t && (root === undefined || root === null || f.path.startsWith(root + '/')));
+      const shared = this.sharedRoot(), priv = this.rootFor(ctx.sourcePath);
+      const of = (t, root) => (priv !== null && root === priv ? this.filesIn(priv) : all).filter((f) => (this.fm(f) || {}).type === t && (root === undefined || root === null || f.path.startsWith(root + '/')));
       const tile = (icon, big, label, target, tone) => {
         const t = h('div', 'alt-tile' + (tone ? ' tone-' + tone : ''), box);
         setIco(h('div', 'alt-tile-icon', t), icon); h('div', 'alt-tile-big' + (String(big).length > 7 ? ' is-text' : ''), t, String(big)); h('div', 'alt-tile-label', t, label);
         if (typeof target === 'function') { t.addClass('is-link'); t.title = 'Click to change'; t.onclick = target; }
-        else if (target) { t.addClass('is-link'); t.onclick = (e) => this.app.workspace.openLinkText(target, ctx.sourcePath, e.metaKey || e.ctrlKey); }
+        else if (target) { t.addClass('is-link'); t.onclick = (e) => { const own = /\.base$/.test(target) && priv && this.app.vault.getFiles().find((f) => f.name === target && f.path.startsWith(priv + '/')); this.app.workspace.openLinkText(own ? own.path : target, ctx.sourcePath, e.metaKey || e.ctrlKey); }; }
       };
       const sess = this.sessions();
       for (const w of want) {
@@ -2041,7 +2048,7 @@ class Companion {
     if (!dir) { new Notice('No private folder yet'); return null; }
     await this.ensureFolder(dir);
     const fm = K.fm(name, date);
-    const text = `---\n${yamlOf(fm)}\ntags:\n  - ${kind}\n---\n# ${name}\n\n${K.body}`;
+    const text = `---\n${yamlOf(fm)}\ntags:\n  - ${kind === 'mynpc' ? 'private' : kind}\n---\n# ${name}\n\n${K.body}`;
     if (existing) {
       const target = this.uniquePath(dir, safeName(name));
       await this.app.vault.modify(existing, text);
@@ -2053,7 +2060,7 @@ class Companion {
     return f;
   }
   async quickNew(kind) {
-    const r = await new KindModal(this.app, { title: kind ? 'New ' + KINDS_NEW[kind].label.toLowerCase() : 'Create something new', date: this.todayIngame() }).ask();
+    const r = await new KindModal(this.app, { priv: this.privKinds(), title: kind ? 'New ' + KINDS_NEW[kind].label.toLowerCase() : 'Create something new', date: this.todayIngame() }).ask();
     if (!r || !r.kind) return;
     await this.createKind(kind || r.kind, r.name, r.date);
   }
@@ -2077,7 +2084,7 @@ class Companion {
     const dir = f.parent ? f.parent.path : '';
     const loose = dir === '' || dir === '/' || dir === base || dir === shared || (priv && dir === priv);
     if (!loose) return;
-    const r = await new KindModal(this.app, { title: `What is "${f.basename}"?`, name: f.basename, fixedName: true, allowPlain: true, date: this.todayIngame() }).ask();
+    const r = await new KindModal(this.app, { priv: this.privKinds(), title: `What is "${f.basename}"?`, name: f.basename, fixedName: true, allowPlain: true, date: this.todayIngame() }).ask();
     if (!r || !r.kind) return;
     await this.createKind(r.kind, f.basename, r.date, f);
   }
@@ -2090,6 +2097,7 @@ class Companion {
       else if (it === 'live') { label = 'Live notes'; icon = 'zap'; fn = () => this.startLive(); }
       else if (it === 'new') { label = 'New …'; icon = 'plus'; fn = () => this.quickNew(); }
       else if (KINDS_NEW[it]) { label = KINDS_NEW[it].label.replace(' (private)', ''); icon = KINDS_NEW[it].icon; fn = () => this.quickNew(it); }
+      else if (it === 'mine') { label = 'My area'; icon = 'lock'; fn = () => { const r = this.privateRoot(), f = r !== null && this.files().find((x) => x.path.startsWith(r + '/') && (this.fm(x) || {}).type === 'home'); if (f) this.open(f.path); else new Notice('Your private area is not there yet. Restart Obsidian and tell it who you are.'); }; }
       else if (it === 'map') { label = 'Map'; icon = 'map'; fn = () => this.open('Althas Map'); }
       else if (it === 'briefing') { label = 'Briefing'; icon = 'key-round'; fn = () => this.open('Briefing'); }
       else if (it.includes('|')) { const [l, target, ic] = it.split('|').map((x) => x.trim()); label = l; icon = ic || 'file-text'; fn = (e) => this.app.workspace.openLinkText(target || l, '', e && (e.metaKey || e.ctrlKey)); }
@@ -2108,11 +2116,11 @@ class Companion {
     const now = new Date(), iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, days = [iso(now)]; if (now.getHours() < 9) days.push(iso(new Date(now.getTime() - 86400000)));
     const open = this.files().filter((f) => f.path.startsWith(dir + '/') && (this.fm(f) || {}).type === 'live' && !(this.fm(f) || {}).session && days.includes(String((this.fm(f) || {}).date || '').slice(0, 10))).sort((a, b) => (b.stat.mtime || 0) - (a.stat.mtime || 0))[0]; if (open) return open;
     await this.ensureFolder(dir); const d = new Date(), name = `Live – ${today()}`, p = this.uniquePath(dir, name);
-    return this.app.vault.create(p, `---\ntype: live\ndate: ${today()}\ntags:\n  - live\n---\n# Live – ${d.getDate()}.${d.getMonth() + 1}.\n\n> [!tip] Scribble fast, one line per thing. Write names as [[links]]. After the session press **Finish session** at the top – everything gets sorted.\n\n## People\n- \n\n## Places\n- \n\n## Leads & quests\n- \n\n## Loot / gold\n- \n\n## Quotes\n- \n\n## Questions for next time\n- \n\n## Rumors & secrets (private)\n- \n\n## Favours (private)\n- \n`);
+    return this.app.vault.create(p, `---\ntype: live\ndate: ${today()}\ntags:\n  - live\n---\n# Live – ${d.getDate()}.${d.getMonth() + 1}.\n\n> [!tip] Scribble fast, one line per thing. Write names as [[links]]. After the session press **Finish session** at the top – everything gets sorted.\n\n## People\n- \n\n## Places\n- \n\n## Leads & quests\n- \n\n## Loot / gold\n- \n\n## Quotes\n- \n\n## Questions for next time\n- \n\n${this.trader() ? '## Rumors & secrets (private)\n- \n\n## Favours (private)\n- \n' : '## Just for me\n- \n'}`);
   }
   async startLive() { const f = await this.liveNote(); if (f) await this.app.workspace.getLeaf(false).openFile(f); }
   parseLive(text) {
-    const KINDS = [['questions', /question|frage|❓/i], ['rumors', /rumou?r|gerücht|secret|geheim|🤫/i], ['favours', /favou?r|gefallen|🤝/i], ['people', /people|leute|personen|\bnpc|👤/i], ['places', /place|\borte?\b|📍/i], ['leads', /lead|quest|auftrag|🎯/i], ['loot', /loot|gold|beute|💰/i], ['quotes', /quote|zitat|💬/i], ['rumors', /rumou?r|gerücht|secret|geheim|🤫/i], ['favours', /favou?r|gefallen|🤝/i], ['happened', /happen|passiert|story|📝/i]];
+    const KINDS = [['own', /just for me|nur für mich/i], ['questions', /question|frage|❓/i], ['rumors', /rumou?r|gerücht|secret|geheim|🤫/i], ['favours', /favou?r|gefallen|🤝/i], ['people', /people|leute|personen|\bnpc|👤/i], ['places', /place|\borte?\b|📍/i], ['leads', /lead|quest|auftrag|🎯/i], ['loot', /loot|gold|beute|💰/i], ['quotes', /quote|zitat|💬/i], ['rumors', /rumou?r|gerücht|secret|geheim|🤫/i], ['favours', /favou?r|gefallen|🤝/i], ['happened', /happen|passiert|story|📝/i]];
     const out = {}; let cur = 'happened';
     for (const raw of text.replace(/^---[\s\S]*?\n---\n/, '').split('\n')) {
       const hm = raw.match(/^#{2,3}\s+(.*)$/);
@@ -2130,7 +2138,7 @@ class Companion {
     let mapToday = null; if (mapNote) { const d = parseData(await this.app.vault.cachedRead(mapNote)); mapToday = d.meta && d.meta.today; }
     const answers = await new FinishModal(this.app, {
       num: last ? last.n + 1 : 1, title: '', date: mapToday || (last && last.fm['fc-date']) || '5-01-01',
-      summary: '', next: '', counts: L,
+      summary: '', next: '', counts: L, trader: this.trader(),
     }).ask();
     if (!answers) return;
     const num = Number(answers.num), tag = `Session ${String(num).padStart(2, '0')}`;
@@ -2284,8 +2292,8 @@ class Companion {
   starterReady() {
     const shared = this.sharedRoot(); if (shared === null) return false;
     const st = this.app.vault.getAbstractFileByPath(this.join(shared, '99 System/Setup/Private Starter')); if (!st || !st.children) return false;
-    const one = (n) => st.children.some((c) => c instanceof TFile && c.basename === n && (this.fm(c) || {}).type);
-    return one('Home (private)') && one('My Character');
+    const all = this.files().filter((f) => f.path.startsWith(st.path + '/')), one = (t) => all.some((f) => (this.fm(f) || {}).type === t);
+    return one('home') && one('pc-private') && one('pc-story');
   }
   async settle(quiet) {
     const p = this.plugin; if (this._ok || this._settling) return;
@@ -2309,24 +2317,32 @@ class Companion {
     const shared = this.sharedRoot(); if (shared === null) return;
     const starter = this.app.vault.getAbstractFileByPath(this.join(shared, '99 System/Setup/Private Starter')); if (!starter || !starter.children) return;
     let name = this.s.userName;
-    if (!name) { name = await ask(this.app, 'Who are you? Type your character\'s name (or DM). Your private area gets this name.', '', 'e.g. Pulke or DM'); if (!name) return; this.s.userName = name.trim(); }
-    const root = this.join(this.campaignRoot(), safeName(name));
+    if (!name) { const w = await new Promise((r) => new WhoModal(this.app, r).open()); if (!w) return; name = this.s.userName = w.name; if (!/^(dm|gm)$/i.test(name)) this.s.shareDm = w.share; }
+    const root = this.join(this.campaignRoot(), safeName(name)), dm = /^(dm|gm)$/i.test(name);
     if (this.app.vault.getAbstractFileByPath(root)) { this.s.privateFolder = root; await this.plugin.saveSettings(); return; }
+    // what the shared character note already says goes in by itself
+    const pcs = this.files().filter((f) => f.path.startsWith(shared + '/') && !this.isTemplate(f) && !/Setup\//.test(f.path) && (this.fm(f) || {}).type === 'pc'), low = (x) => String(x || '').trim().toLowerCase(), names = (f) => [f.basename, (this.fm(f) || {}).character_name].map(low).filter(Boolean);
+    const mine = dm ? null : pcs.find((f) => names(f).includes(low(name))) || pcs.find((f) => names(f).some((n) => n.split(/\s+/)[0] === low(name).split(/\s+/)[0])), m = (mine && this.fm(mine)) || {}, one = (x) => plain(Array.isArray(x) ? x.map(plain).filter(Boolean).join(', ') : x || '').replace(/["\\]/g, '').trim(), art = (f, x) => { const l = linkText((x || {}).banner); return (l && l.path) || null; }; // pictures arrive last, so the name is enough
+    const V = { name, root, pc: mine ? mine.basename : '', banner: art(mine, m) || 'Althas Banner.jpg', subtitle: [[m.ancestry, m.class].map(one).filter(Boolean).join(' '), one(m.subclass), one(m.community)].filter(Boolean).join(' · ') || 'Everything that is not for the whole party' };
+    for (const k of ['class', 'subclass', 'ancestry', 'community', 'domains', 'level', 'player']) V[k] = one(m[k]);
+    V.nation = m.nation ? String([].concat(m.nation)[0]).replace(/"/g, '') : '';
+    V.others = pcs.filter((f) => f !== mine).map((f) => `- [[${f.basename}]]: `).join('\n') || '- ';
+    const sheet = mine ? (await this.app.vault.read(mine)).match(/^```daggerforge-character\n[\s\S]*?\n```/m) : null; V.sheet = sheet ? sheet[0] : '```althas-sheet\n```';
+    const fill = (t, v) => t.replace(/\{\{(\w+)\}\}/g, (x, k) => (v[k] === undefined ? x : String(v[k])));
     const copy = async (folder, dest) => {
       await this.ensureFolder(dest);
       for (const c of folder.children) {
-        if (c.children) await copy(c, this.join(dest, c.name));
-        else if (c instanceof TFile) {
-          let n = c.name; if (c.basename === 'Home (private)') n = `Home (${name}).md`; if (c.basename === 'My Character') n = `${name} (my notes).md`;
-          let t = await this.app.vault.read(c); t = t.replace(/\[\[My Character\]\]/g, `[[${name} (my notes)]]`).replace(/\{\{name\}\}/g, name);
-          await this.app.vault.create(this.join(dest, n), t);
-        }
+        if (c.children) { await copy(c, this.join(dest, c.name)); continue; } if (!(c instanceof TFile)) continue;
+        const t = await this.app.vault.read(c), n = c.basename === 'Home (private)' ? `Home (${name}).md` : fill(c.name, Object.assign({}, V, { name: safeName(name) }));
+        if (!this.app.vault.getAbstractFileByPath(this.join(dest, n))) await this.app.vault.create(this.join(dest, n), fill(t, V));
       }
     };
-    await copy(starter, root);
-    for (const sub of ['Live', 'Rumors', 'Favours']) await this.ensureFolder(this.join(root, sub));
+    if (dm) V.nations = this.plugin.frame.table();
+    const own = dm && this.app.vault.getAbstractFileByPath(this.join(shared, '99 System/Setup/DM Starter'));
+    await copy(own && own.children ? own : starter, root);
+    if (dm && own) await this.plugin.frame.seed(root); else if (!dm) for (const sub of ['NPCs', 'Live']) await this.ensureFolder(this.join(root, sub));
     this.s.privateFolder = root; await this.plugin.saveSettings();
-    new Notice(`Your private area "${name}" is ready – only in your vault, unless you share it with the DM.`, 8000);
+    new Notice(`Your private area "${name}" is ready.${this.s.shareDm ? ' Only you and the DM can see it.' : ' Only you can see it.'}`, 8000);
     this.open(this.join(root, `Home (${name}).md`));
   }
 
@@ -2393,17 +2409,32 @@ class FinishModal extends Modal {
     const n = (k) => (v.counts[k] || []).length;
     const sum = c.createDiv({ cls: 'alt-finish-sum' });
     const people = [...new Set((v.counts.people || []).flatMap(linksIn))].length;
-    sum.setText(`${n('people')} people lines (${people} linked) · ${n('places')} places · ${n('leads')} leads · ${n('questions')} questions · ${n('quotes')} quotes · private: ${n('rumors')} rumors, ${n('favours')} favours`);
+    sum.setText(`${n('people')} people lines (${people} linked) · ${n('places')} places · ${n('leads')} leads · ${n('questions')} questions · ${n('quotes')} quotes${v.trader ? ` · private: ${n('rumors')} rumors, ${n('favours')} favours` : ''}`);
     new Setting(c).setName('Session number').addText((t) => t.setValue(String(v.num)).onChange((x) => (v.num = x)));
     new Setting(c).setName('Title').setDesc('Short, e.g. "The empty carriage"').addText((t) => t.setValue(v.title).onChange((x) => (v.title = x)));
     let dl;
     new Setting(c).setName('In-game date at the end').setDesc('year-month-day').addText((t) => { t.setValue(v.date).onChange((x) => { v.date = x; dl.setText(fmtDay(x) || '?'); }); }).then((s) => { dl = s.descEl.createDiv({ cls: 'alt-finish-date', text: fmtDay(v.date) }); });
     new Setting(c).setName('One-line summary').addTextArea((t) => { t.setPlaceholder('We found the carriage – Clover was gone.').onChange((x) => (v.summary = x)); t.inputEl.rows = 2; });
     new Setting(c).setName('Next session (real date)').setDesc('Optional – shows up on the dashboards and in the reminder.').addText((t) => { t.inputEl.type = 'date'; t.onChange((x) => (v.next = x)); });
-    c.createDiv({ cls: 'alt-finish-note', text: 'People, places, leads, loot, quotes and questions go to the party (Shared). Rumors and favours become private notes in your own folder.' });
+    c.createDiv({ cls: 'alt-finish-note', text: 'People, places, leads, loot, quotes and questions go to the party (Shared). ' + (v.trader ? 'Rumors and favours become private notes in your own folder.' : '"Just for me" stays in your live notes.') });
     new Setting(c).addButton((b) => b.setButtonText('Cancel').onClick(() => this.close())).addButton((b) => b.setCta().setButtonText('Sort everything').onClick(() => { if (dayIdx(v.date) === null) { new Notice('In-game date like 5-01-12'); return; } this.done = true; this.close(); this.res(v); }));
   }
   onClose() { this.contentEl.empty(); if (!this.done) this.res(null); }
+}
+
+// First start: the name, and openly whether the DM may see the private area (on unless switched off)
+class WhoModal extends Modal {
+  constructor(app, done) { super(app); this.done = done; this.share = true; this.name = ''; }
+  onOpen() {
+    const c = this.contentEl; this.modalEl.addClass('alx-modal'); this.titleEl.setText('Who are you?'); let row, err;
+    const ok = () => { const n = this.name.trim(); if (!n) { err.setText('Type a name first.'); return; } this.res = { name: n, share: this.share }; this.close(); };
+    const input = c.createEl('input', { type: 'text', cls: 'alx-who', placeholder: "Your character's name, or DM" });
+    input.oninput = () => { this.name = input.value; row.settingEl.toggle(!/^\s*(dm|gm)\s*$/i.test(this.name)); }; input.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ok(); } };
+    c.createEl('p', { cls: 'alx-soft', text: 'You get a private area with this name.' });
+    row = new Setting(c).setName('Share it with the DM').setDesc('The DM can read and write in your private area. The other players never see it.').addToggle((t) => t.setValue(true).onChange((v) => { this.share = v; }));
+    err = c.createDiv({ cls: 'alx-err' }); new Setting(c).addButton((b) => b.setButtonText('OK').setCta().onClick(ok)); setTimeout(() => input.focus(), 30);
+  }
+  onClose() { this.done(this.res || null); }
 }
 
 // ===================== Althas features: burning banners, intro, letters, fog, courier, moods, posters, achievements, market, relations =====================
@@ -2444,7 +2475,7 @@ class Features {
   }
   image(src, cb) { if (!src) return null; const im = new Image(); im.onload = () => cb && cb(im); im.src = src; return im; }
   sharedOf(type) { const r = this.c.sharedRoot(); if (r === null) return []; return this.c.files().filter((f) => f.path.startsWith(r + '/') && !this.c.isTemplate(f) && !/99 System\//.test(f.path) && (this.c.fm(f) || {}).type === type); }
-  privateOf(type) { const r = this.c.privateRoot(); if (r === null) return []; return this.c.files().filter((f) => f.path.startsWith(r + '/') && !this.c.isTemplate(f) && (this.c.fm(f) || {}).type === type); }
+  privateOf(type, from) { const r = from ? this.c.rootFor(from) : this.c.privateRoot(); if (r === null) return []; return this.c.filesIn(r).filter((f) => (this.c.fm(f) || {}).type === type); }
   nations() { return this.sharedOf('nation').sort((a, b) => a.basename.localeCompare(b.basename)); }
   linkNames(v) { return asList(v).map((x) => (linkText(x) || { path: String(x) }).path.split('/').pop().trim()).filter(Boolean); }
   nationOf(f, fm, depth) {
@@ -2989,7 +3020,7 @@ class More {
   bondsBlock(source, el, ctx) {
     const cfg = this.f.conf(source), priv = /^(yes|true)$/i.test(cfg.private || ''), box = h('div', 'alm-bonds', el), TONES = [['warm', '#a6e3a1', 'heart'], ['owes', '#f9e2af', 'hand-coins'], ['doubt', '#fab387', 'eye'], ['tense', '#f38ba8', 'zap'], ['plain', '#89b4fa', 'link']];
     this.stored(el, ctx, 'althas-bonds-data', async (M, st, redraw) => {
-      box.innerHTML = ''; const P = this.f.sharedOf('pc').sort((a, b) => a.basename.localeCompare(b.basename)), me = P.find((p) => slug(p.basename) === slug(this.me())); if (P.length < 2) { box.textContent = 'Needs at least two character notes.'; return; }
+      box.innerHTML = ''; const P = this.f.sharedOf('pc').sort((a, b) => a.basename.localeCompare(b.basename)), me = P.find((p) => slug(p.basename) === slug(priv ? String(this.c.rootFor(ctx.sourcePath) || '').split('/').pop() : this.me())) || P.find((p) => slug(p.basename) === slug(this.me())); if (P.length < 2) { box.textContent = 'Needs at least two character notes.'; return; }
       for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
         const A = P[i], B = P[j]; if (priv && me && A !== me && B !== me) continue; const d = h('div', 'alm-bond', box), hd = h('div', 'alm-bond-h', d); this.f.face(hd, A, 'is-s'); setIco(h('span', 'alm-bond-l', hd), priv ? 'lock' : 'link'); this.f.face(hd, B, 'is-s'); h('div', 'alm-bond-n', d, `${A.basename} & ${B.basename}`);
         for (const [x, y] of [[A, B], [B, A]]) {
@@ -3085,7 +3116,7 @@ class More {
     const f = await this.app.vault.create(this.c.uniquePath(dir, safeName(n)), `---\n${yamlOf(KINDS_NEW.letter.fm(n))}\ntags:\n  - letter\n---\n# ${n}\n\n`); await this.app.workspace.getLeaf(false).openFile(f);
   }
   async makeCockpit() {
-    const root = this.c.privateRoot(); if (root === null) { new Notice('No private folder yet'); return; } const p = this.c.join(root, 'DM Cockpit.md');
+    const root = this.c.privateRoot(); if (root === null) { new Notice('No private folder yet'); return; } const home = this.c.files().find((f) => f.path.startsWith(root + '/') && (this.c.fm(f) || {}).type === 'home'); if (home && /^```althas-dm/m.test(await this.app.vault.cachedRead(home))) { this.c.open(home.path); return; } const p = this.c.join(root, 'DM Cockpit.md');
     if (!this.app.vault.getAbstractFileByPath(p)) await this.app.vault.create(p, DM_NOTE); this.c.open(p);
   }
 
@@ -3244,8 +3275,8 @@ class Lists {
     const r = h('div', 'all-row' + (o.f || o.go ? ' is-link' : ''), p); if (o.face) this.f.face(r, o.face, 'is-xs'); else setIco(h('span', 'all-ico', r), o.icon || 'dot'); const t = h('div', 'all-t', r); h('div', 'all-n', t, o.name); if (o.sub) h('div', 'all-s', t, o.sub);
     for (const [x, tone] of o.tags || []) if (x) this.c.badge(r, x, tone); if (o.f || o.go) r.onclick = (e) => (o.go ? o.go(e) : this.f.go(o.f, e)); return r;
   }
-  data(kind) {
-    const C = this.c, F = this.f, fm = (f) => C.fm(f) || {}, S = (t) => F.sharedOf(t), P = (t) => F.privateOf(t), byName = (a, b) => a.basename.localeCompare(b.basename), join = (...a) => a.map((x) => plain(x)).filter(Boolean).join(' · '), sess = C.sessions();
+  data(kind, from) {
+    const C = this.c, F = this.f, fm = (f) => C.fm(f) || {}, S = (t) => F.sharedOf(t), P = (t) => F.privateOf(t, from), byName = (a, b) => a.basename.localeCompare(b.basename), join = (...a) => a.map((x) => plain(x)).filter(Boolean).join(' · '), sess = C.sessions();
     const sRow = (s) => ({ f: s.f, icon: 'dices', name: s.f.basename, sub: join(s.fm.summary), tags: [[fmtDay(s.fm['fc-date']) || String(s.fm.date || ''), 'mute']] });
     switch (kind) {
       case 'last-session': return { rows: sess.slice(-1).map(sRow), empty: 'The first session is still to come.' };
@@ -3257,7 +3288,8 @@ class Lists {
       case 'rumors': return { rows: P('rumor').filter((f) => !asList(fm(f).sold_to).length).map((f) => ({ f, icon: 'message-circle-question', name: f.basename, sub: join(plain(fm(f).source) && 'from ' + plain(fm(f).source)), tags: [[fm(f).value ? (/^\d+$/.test(String(fm(f).value)) ? fm(f).value + ' handfuls' : fm(f).value) : '', 'warn']] })), empty: 'Nothing to sell right now.', add: 'rumor' };
       case 'countdowns': return { rows: P('countdown').filter((f) => fm(f).done !== true).map((f) => ({ f, icon: 'hourglass', name: f.basename, sub: join(fm(f).nation), tags: [[`${num(fm(f).progress)} / ${num(fm(f).size) || 6}`, 'warn']] })), empty: 'No countdowns running.', add: 'countdown' };
       case 'contacts': return { rows: P('contact').sort(byName).map((f) => { const n = C.resolve(fm(f).npc, f.path); return { f, face: n || f, name: n ? n.basename : f.basename, sub: join(fm(f).relationship, fm(f).location), tags: [[plain(fm(f).debt), 'info']] }; }), empty: 'No contacts yet.', add: 'contact' };
-      case 'private': return { rows: ['party-note', 'secret', 'npc-private', 'pc-private'].flatMap(P).filter((f) => !/^_/.test(f.basename)).sort((a, b) => b.stat.mtime - a.stat.mtime).map((f) => ({ f, icon: (TYPE_INFO[fm(f).type] || {}).icon, name: f.basename, sub: join(fm(f).about) })), empty: 'No private notes yet.' };
+      case 'my-npcs': return { rows: P('npc-private').sort(byName).map((f) => { const n = C.resolve(fm(f).about, f.path); return { f, face: n || f, name: f.basename, sub: n ? join(fm(n).role) : '' }; }), empty: 'No notes yet. The plus makes one.', add: 'mynpc' };
+      case 'private': return { rows: ['party-note', 'secret', 'npc-private', 'pc-private', 'pc-story'].flatMap((t) => P(t)).filter((f) => !/^_/.test(f.basename)).sort((a, b) => b.stat.mtime - a.stat.mtime).map((f) => ({ f, icon: (TYPE_INFO[fm(f).type] || {}).icon, name: f.basename, sub: join(fm(f).about) })), empty: 'No private notes yet.' };
       case 'party': case 'people': return { faces: S(kind === 'party' ? 'pc' : 'npc').sort(byName).map((f) => ({ f, sub: kind === 'party' ? join(fm(f).class, fm(f).player) : join(fm(f).role), tag: /missing|dead|captured/i.test(fm(f).status || '') ? fm(f).status : '' })), empty: 'Nobody yet.', add: kind === 'people' ? 'npc' : null };
     }
     return null;
@@ -3266,18 +3298,28 @@ class Lists {
     const cfg = this.f.conf(source), kind = String(cfg.show || source.trim()).toLowerCase().trim(), max = num(cfg.max) || 8, box = h('div', 'all-list', el); let sig = '', all = false;
     if (kind === 'questions') { this.f.live(el, ctx, () => { this.f.openQuestions().then((Q) => { const s = JSON.stringify(Q); if (s === sig) return; sig = s; box.innerHTML = ''; Q.slice(0, max).forEach((q) => this.row(box, { icon: 'circle-help', name: q, go: (e) => this.f.go('Open Questions', e) })); if (!Q.length) h('div', 'all-empty', box, 'No open questions.'); }).catch(console.error); }); return; }
     const draw = () => {
-      const D = this.data(kind); if (!D) { box.textContent = `Unknown list "${kind}".`; return; } const s = JSON.stringify([(D.rows || []).map((r) => [r.f && r.f.path, r.name, r.sub, r.tags]), (D.faces || []).map((x) => [x.f.path, x.sub, x.tag, this.f.portraitOf(x.f)]), all]); if (s === sig) return; sig = s; box.innerHTML = '';
+      const D = this.data(kind, ctx.sourcePath); if (!D) { box.textContent = `Unknown list "${kind}".`; return; } const s = JSON.stringify([(D.rows || []).map((r) => [r.f && r.f.path, r.name, r.sub, r.tags]), (D.faces || []).map((x) => [x.f.path, x.sub, x.tag, this.f.portraitOf(x.f)]), all]); if (s === sig) return; sig = s; box.innerHTML = '';
       if (D.faces) { const g = h('div', 'all-faces', box); D.faces.forEach((x) => { const w = h('div', 'all-face', g); this.f.face(w, x.f); h('div', 'all-n', w, x.f.basename); if (x.sub) h('div', 'all-s', w, x.sub); if (x.tag) this.c.badge(w, x.tag); w.onclick = (e) => this.f.go(x.f, e); }); }
       else { D.rows.slice(0, all ? 999 : max).forEach((r) => this.row(box, r)); if (D.rows.length > max) { const m = h('button', 'alm-quiet', box, all ? 'Show less' : `Show all ${D.rows.length}`); m.onclick = () => { all = !all; draw(); }; } }
       if (!(D.rows || D.faces).length) h('div', 'all-empty', box, D.empty); if (D.add) { const a = h('button', 'all-add', box, '@plus'); a.title = KINDS_NEW[D.add].label.replace(' (private)', ''); a.onclick = () => this.c.quickNew(D.add); }
     };
     this.f.live(el, ctx, draw);
   }
+  // the character sheet of the DaggerForge plugin: open it, then put it into this note
+  sheetBlock(source, el, ctx) {
+    const box = h('div', 'all-sheet', el), run = (id) => { if (!this.app.commands.executeCommandById('daggerforge:' + id)) new Notice('The DaggerForge plugin is not running.'); }, btn = (ic, l, fn, cta) => { const b = h('button', 'alt-action' + (cta ? ' is-primary' : ''), row); setIco(b, ic); h('span', '', b, l); b.onclick = fn; };
+    h('p', '', box, 'Fill in your sheet first, then put it into this note. After that it shows up right here.'); const row = h('div', 'alt-actions', box);
+    btn('scroll-text', '1. Fill in my sheet', () => run('open-character-sheet'), true);
+    btn('file-input', '2. Put it into this note', async () => {
+      const f = this.app.vault.getAbstractFileByPath(ctx.sourcePath); if (!f) return; const leaf = this.app.workspace.getLeaf(false); await leaf.openFile(f, { state: { mode: 'source' } }); const ed = leaf.view.editor; if (!ed) return;
+      const L = ed.getValue().split('\n'), i = L.findIndex((l) => /^```althas-sheet/.test(l)); if (i >= 0) { let j = i + 1; while (j < L.length && !/^```/.test(L[j])) j++; ed.setCursor({ line: Math.min(j, L.length - 1), ch: (L[j] || '').length }); ed.replaceSelection('\n\n'); } ed.focus(); run('insert-character-sheet');
+    });
+  }
   // how the nations see me: five crests with a scale from -3 to +3
   standingBlock(source, el, ctx) {
     const box = h('div', 'all-stand', el); let sig = ''; const W = { '-3': 'nemesis', '-2': 'enemy', '-1': 'unfriendly', 0: 'neutral', 1: 'friendly', 2: 'ally', 3: 'close ally' };
     this.f.live(el, ctx, () => {
-      const f = this.f.privateOf('reputation')[0]; if (!f) { box.textContent = 'No reputation note found.'; return; } const fm = this.c.fm(f), s = JSON.stringify(fm); if (s === sig) return; sig = s; box.innerHTML = '';
+      const f = this.f.privateOf('reputation', ctx.sourcePath)[0]; if (!f) { box.textContent = 'No reputation note found.'; return; } const fm = this.c.fm(f), s = JSON.stringify(fm); if (s === sig) return; sig = s; box.innerHTML = '';
       for (const n of this.f.nations()) { const k = 'standing_' + n.basename.toLowerCase(), v = Math.max(-3, Math.min(3, Number(fm[k]) || 0)), st = nationStyle(n.basename), d = h('div', 'all-st', box); d.style.setProperty('--nat', st.color); setIco(h('div', 'all-crest', d), st.icon); h('b', '', d, n.basename); h('small', '', d, W[v]); const p = h('div', 'all-pips', d); for (let i = -3; i <= 3; i++) { const b = h('button', (i < 0 ? 'is-neg' : i > 0 ? 'is-pos' : 'is-zero') + ((v < 0 && i < 0 && i >= v) || (v > 0 && i > 0 && i <= v) || (i === 0 && v === 0) ? ' is-on' : ''), p); b.title = `${i > 0 ? '+' : ''}${i} ${W[i]}`; b.onclick = () => { this.app.fileManager.processFrontMatter(f, (x) => { x[k] = i; }).catch(console.error); }; } }
     });
   }
@@ -3286,15 +3328,77 @@ class Lists {
     document.querySelectorAll('.bases-cards-cover').forEach((c) => { const empty = !c.style.backgroundImage && !c.querySelector('img'); if (!empty) { if (c.classList.contains('all-cover')) { c.classList.remove('all-cover'); c.textContent = ''; } return; } const it = c.closest('.bases-cards-item'), ln = it && it.querySelector('.bases-cards-line, .bases-cards-property'), n = ln && ((ln.querySelector('.bases-rendered-value') || ln).textContent || '').trim().replace(/^file\s*(base)?name\s*/i, ''); if (!n || c.dataset.all === n) return; c.dataset.all = n; c.classList.add('all-cover'); c.style.setProperty('--h', hue(n.trim())); c.textContent = this.f.initials(n.trim()); });
   }
   install() {
-    const p = this.plugin; p.registerMarkdownCodeBlockProcessor('althas-list', (s, el, ctx) => this.listBlock(s, el, ctx)); p.registerMarkdownCodeBlockProcessor('althas-standing', (s, el, ctx) => this.standingBlock(s, el, ctx)); p.registerInterval(window.setInterval(() => this.covers(), 1500));
+    const p = this.plugin; p.registerMarkdownCodeBlockProcessor('althas-sheet', (s, el, ctx) => this.sheetBlock(s, el, ctx)); p.registerMarkdownCodeBlockProcessor('althas-list', (s, el, ctx) => this.listBlock(s, el, ctx)); p.registerMarkdownCodeBlockProcessor('althas-standing', (s, el, ctx) => this.standingBlock(s, el, ctx)); p.registerInterval(window.setInterval(() => this.covers(), 1500));
   }
+}
+
+// ===================== Althas frame: the campaign rules of Five Banners Burning for the DM =====================
+// What the frame gives the DM to start with. It is only written into the DM's own folder, never into Shared.
+const FRAME_SIZE = { major: 10, minor: 4 };
+const FRAME = {
+  Armada: { has: ['Big, strong navy', 'The best charts of winds and currents', 'Allied sea monsters'], lacks: ['Little land', 'Hard to get anywhere by land', 'Seen as pirates and thieves'], major: 'Friendly ports in Voldaen and Polaris', minor: ['Get hold of airships', 'Send out privateers'] },
+  Hilltop: { has: ['Tithes', 'A devout army', 'Priests and seraphs', 'A temple in every town'], lacks: ['Rivals on every side', 'Hardly any ships', 'Too little food of its own'], major: 'Bring Armada back into the fold', minor: ['A blessed harvest', 'Tie Polaris to a Fallen cult'] },
+  Jesthaen: { has: ['Strong army', 'Raw materials', 'Good farmland'], lacks: ['Young and politically shaky', 'Circles still loyal to Voldaen'], major: 'Pay Voldaen back for the old injustice', minor: ['Trade deals with Armada and Polaris', 'Take the temples from Hilltop'] },
+  Polaris: { has: ['Skilled mages', 'Magitech', 'Airships', 'Magical creatures'], lacks: ['Too few workers', 'Few and poor raw materials'], major: 'Perfect the magical servitors', minor: ['Open new mines and quarries', 'Draw in workers from abroad'] },
+  Voldaen: { has: ['Old authority everyone knows', 'Enormous wealth'], lacks: ['Big towns close to hostile borders', 'Unrest since Jesthaen left'], major: 'Get resources back from Jesthaen without a war', minor: ['Turn Armada against its friends', 'Steal talent and magic from Polaris'] },
+};
+const FRAME_REL = { 'armada-hilltop': -2, 'armada-jesthaen': 2, 'armada-polaris': 1, 'armada-voldaen': -1, 'hilltop-jesthaen': -2, 'hilltop-polaris': -3, 'hilltop-voldaen': 2, 'jesthaen-polaris': 1, 'jesthaen-voldaen': -3, 'polaris-voldaen': -2 };
+const REL_WORD = { '-3': ['nemeses', '#f38ba8'], '-2': ['enemies', '#fab387'], '-1': ['unfriendly', '#f9e2af'], 0: ['neutral', '#a6adc8'], 1: ['friendly', '#89dceb'], 2: ['allies', '#94e2d5'], 3: ['close allies', '#a6e3a1'] };
+
+class Frame {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.f = plugin.features; }
+  set(f, fn) { return this.app.fileManager.processFrontMatter(f, fn); }
+  goals() { return this.f.privateOf('countdown').filter((f) => this.c.fm(f).done !== true && FRAME[plain(this.c.fm(f).nation)]).map((f) => { const m = this.c.fm(f), size = Math.max(2, Math.min(12, num(m.size) || 6)); return { f, n: plain(m.nation), kind: m.kind === 'major' ? 'major' : 'minor', size, p: Math.max(0, Math.min(size, num(m.progress))), next: m.next === true }; }); }
+  async add(nation, kind, name, root) {
+    const dir = root ? this.c.join(root, 'Countdowns') : await this.c.privDir('Countdowns'); if (!dir) return null; await this.c.ensureFolder(dir);
+    return this.app.vault.create(this.c.uniquePath(dir, safeName(name)), `---\ntype: countdown\nnation: "[[${nation}]]"\nkind: ${kind}\nprogress: 0\nsize: ${FRAME_SIZE[kind]}\ndone: false\n${kind === 'major' ? 'next: true\n' : ''}tags:\n  - countdown\n---\n# ${name}\n\n## What they do for it\n- \n\n## What changes when it is reached\n- \n`);
+  }
+  async seed(root) { for (const n of Object.keys(FRAME)) { await this.add(n, 'major', FRAME[n].major, root); for (const x of FRAME[n].minor) await this.add(n, 'minor', x, root); } }
+  async choose(g, all) { for (const x of all.filter((y) => y.n === g.n)) if (x.next !== (x.f === g.f)) await this.set(x.f, (m) => { if (x.f === g.f) m.next = true; else delete m.next; }); }
+  // each nation moves one of its goals: the marked one, otherwise the one that is furthest along
+  plan() { const G = this.goals(), out = []; for (const n of Object.keys(FRAME)) { const L = G.filter((g) => g.n === n && g.p < g.size); if (L.length) out.push(L.find((g) => g.next) || L.sort((a, b) => b.p / b.size - a.p / a.size)[0]); } return out; }
+  async week() {
+    const P = this.plan(); if (!P.length) { new Notice('No nation has a goal to work on.'); return; } for (const g of P) await this.set(g.f, (m) => { m.progress = g.p + 1; });
+    const full = P.filter((g) => g.p + 1 >= g.size); new Notice(full.length ? 'Reached: ' + full.map((g) => `${g.n} – ${g.f.basename}`).join(', ') : 'A week has passed. Every nation is one step further.', 8000);
+  }
+  block(source, el, ctx) {
+    const box = h('div', 'alr', el); let sig = '', busy = false; const cfg = this.f.conf(source);
+    const act = (fn) => async () => { if (busy) return; busy = true; try { await fn(); } catch (e) { console.error(e); new Notice('Could not save that'); } finally { busy = false; } };
+    const draw = () => {
+      const G = this.goals(), rel = this.f.privateOf('nations')[0], R = (rel && this.c.fm(rel)) || {}, s = JSON.stringify([G.map((g) => [g.f.path, g.n, g.kind, g.p, g.size, g.next]), R]); if (s === sig) return; sig = s; box.innerHTML = '';
+      const plan = this.plan(), top = h('div', 'alr-top', box), wk = h('button', 'alt-action is-primary', top); setIco(wk, 'calendar-check'); h('span', '', wk, 'A week passes'); wk.onclick = act(() => this.week());
+      const soon = plan.filter((g) => g.p + 1 >= g.size); h('div', 'alr-hint', top, soon.length > 2 ? `${soon.length} goals would be reached at once. Mark another goal for some nations, one or two a week is best.` : 'Every nation moves its marked goal by one. Click a goal\'s target to mark it, click the steps to change them.').classList.toggle('is-warn', soon.length > 2);
+      const grid = h('div', 'alr-grid', box);
+      for (const n of Object.keys(FRAME)) {
+        const st = nationStyle(n), d = h('div', 'alr-n', grid); d.style.setProperty('--nat', st.color); const hd = h('div', 'alr-h', d); setIco(hd, st.icon); const b = h('b', '', hd, n); b.onclick = (e) => this.f.go(n, e); const L = G.filter((g) => g.n === n).sort((a, z) => a.kind.localeCompare(z.kind) || a.f.basename.localeCompare(z.f.basename));
+        for (const g of L) {
+          const full = g.p >= g.size, on = plan.some((x) => x.f === g.f), r = h('div', 'alr-g' + (full ? ' is-full' : ''), d), t = h('div', 'alr-t', r), pick = h('button', 'alr-pick' + (on ? ' is-on' : ''), t); setIco(pick, full ? 'check' : 'target'); pick.title = full ? 'Reached' : on ? 'Moves next week' : 'Move this one next week'; pick.onclick = act(() => (full ? null : this.choose(g, G))); const nm = h('span', 'alr-name', t, g.f.basename); nm.onclick = (e) => this.f.go(g.f, e); h('small', '', t, g.kind);
+          const bar = h('div', 'alr-bar', r); for (let i = 0; i < g.size; i++) { const x = h('button', i < g.p ? 'is-on' : '', bar); x.title = `${i + 1} of ${g.size}`; x.onclick = act(() => this.set(g.f, (m) => { m.progress = i + 1 === g.p ? i : i + 1; })); }
+          if (full) { h('div', 'alr-done', r, 'Reached. Give them something new, take a problem away or shift a relationship.'); const nx = h('button', 'alm-quiet', r, 'Next goal'); nx.onclick = act(async () => { const v = await this.plugin.more.ask(`${n}: what do they want next?`, '', 'A new goal'); if (!v || !v.trim()) return; await this.add(n, g.kind, v.trim()); await this.set(g.f, (m) => { m.done = true; delete m.next; }); }); }
+        }
+        const kind = !L.some((g) => g.kind === 'major') ? 'major' : L.filter((g) => g.kind === 'minor').length < 2 ? 'minor' : null; if (kind) { const a = h('button', 'alm-quiet', d, `@plus ${kind} goal`); a.onclick = act(async () => { const v = await this.plugin.more.ask(`${n}: a new ${kind} goal`, '', 'What do they want?'); if (v && v.trim()) await this.add(n, kind, v.trim()); }); }
+      }
+      if (!rel || /^no$/i.test(cfg.relations || '')) return;
+      const N = Object.keys(FRAME), w = h('div', 'alr-rels', box), tb = h('table', 'alr-rel', w), hr = h('tr', '', tb); h('th', '', hr); N.forEach((n) => h('th', '', hr, n));
+      N.forEach((a, i) => { const tr = h('tr', '', tb); h('th', '', tr, a); N.forEach((b, j) => { const td = h('td', '', tr); if (i === j) { td.className = 'is-self'; return; } const k = [a, b].map((x) => x.toLowerCase()).sort().join('-'), raw = R['rel_' + k.replace('-', '_')], v = Math.max(-3, Math.min(3, raw === undefined || raw === null || raw === '' ? FRAME_REL[k] : Number(raw) || 0)), W = REL_WORD[v], sel = h('select', '', td); sel.style.setProperty('--rel', W[1]); sel.title = `${a} and ${b}: ${W[0]}`; for (let q = 3; q >= -3; q--) { const o = h('option', '', sel, `${q > 0 ? '+' : ''}${q} ${REL_WORD[q][0]}`); o.value = q; } sel.value = String(v); sel.onchange = act(() => this.set(rel, (m) => { m['rel_' + k.replace('-', '_')] = Number(sel.value); })); }); });
+    };
+    this.f.live(el, ctx, draw);
+  }
+  // the DM's page gets the starting table filled in
+  table() { const C = (x) => x.join('<br>'); return ['| Nation | What they have | What they lack |', '|---|---|---|', ...Object.keys(FRAME).map((n) => `| [[${n}]] | ${C(FRAME[n].has)} | ${C(FRAME[n].lacks)} |`)].join('\n'); }
+  async setup() {
+    const root = this.c.privateRoot(); if (root === null) { new Notice('No private folder yet'); return; } if (!this.f.privateOf('nations').length) { const p = this.c.join(root, 'The five nations.md'); if (!this.app.vault.getAbstractFileByPath(p)) await this.app.vault.create(p, `---\ntype: nations\ntags:\n  - private\n  - dm\n---\n# The five nations\n\n\`\`\`althas-nations\n\`\`\`\n\n${this.table()}\n`); }
+    if (!this.goals().length) await this.seed(); this.c.open('The five nations');
+  }
+  install() { this.plugin.registerMarkdownCodeBlockProcessor('althas-nations', (s, el, ctx) => this.block(s, el, ctx)); this.plugin.addCommand({ id: 'dm-nations', name: 'DM: the goals of the five nations', callback: () => this.setup().catch(console.error) }); }
 }
 
 // ===================== Althas tidy: what is new, quick note, slim sidebar =====================
 const QUICK = [ // [kind, icon, label, heading in the live note, what to type first, private]
   ['happened', 'scroll-text', 'Happened', 'What happened', ''], ['people', 'user', 'Person', 'People', '@'], ['places', 'map-pin', 'Place', 'Places', '#'], ['leads', 'compass', 'Lead', 'Leads & quests', '!'], ['loot', 'gem', 'Loot', 'Loot / gold', '$'],
-  ['quotes', 'quote', 'Quote', 'Quotes', '"'], ['questions', 'circle-help', 'Question', 'Questions for next time', '?'], ['rumors', 'message-circle-question', 'Rumor', 'Rumors & secrets (private)', '~'], ['favours', 'handshake', 'Favour', 'Favours (private)', '='],
+  ['quotes', 'quote', 'Quote', 'Quotes', '"'], ['questions', 'circle-help', 'Question', 'Questions for next time', '?'], ['rumors', 'message-circle-question', 'Rumor', 'Rumors & secrets (private)', '~'], ['favours', 'handshake', 'Favour', 'Favours (private)', '='], ['own', 'lock', 'Just for me', 'Just for me', '~'],
 ];
+const quickKinds = (c) => { const t = c.trader(); return QUICK.filter((q) => (t ? q[0] !== 'own' : !/^(rumors|favours)$/.test(q[0]))); };
 const addUnder = (text, re, head, line) => { const L = text.split('\n'); let i = L.findIndex((l) => /^#{2,3}\s/.test(l) && re.test(l)); if (i < 0) return text.replace(/\s*$/, '\n\n') + `## ${head}\n- ${line}\n`; let j = L.findIndex((l, k) => k > i && /^#{1,3}\s/.test(l)); if (j < 0) j = L.length; while (j > i + 1 && /^\s*(?:-\s*)?$/.test(L[j - 1])) L.splice(--j, 1); L.splice(j, 0, '- ' + line, ''); return L.join('\n'); };
 
 class Tidy {
@@ -3338,7 +3442,7 @@ class Tidy {
   }
   async addQuick(kind, text) {
     const K = QUICK.find((q) => q[0] === kind) || QUICK[0], f = await this.c.liveNote(); if (!f) return null; let t = this.link(text, K[0]); if (K[0] === 'quotes' && !/^["“„]/.test(t)) t = `"${t.replace(/"$/, '')}"`;
-    const re = { happened: /happened|passiert/i, people: /people/i, places: /place/i, leads: /lead/i, loot: /loot/i, quotes: /quote/i, questions: /question/i, rumors: /rumou?r/i, favours: /favou?r/i }[K[0]]; await this.app.vault.process(f, (s) => addUnder(s, re, K[3], t)); return f;
+    const re = { happened: /happened|passiert/i, people: /people/i, places: /place/i, leads: /lead/i, loot: /loot/i, quotes: /quote/i, questions: /question/i, rumors: /rumou?r/i, favours: /favou?r/i, own: /just for me/i }[K[0]]; await this.app.vault.process(f, (s) => addUnder(s, re, K[3], t)); return f;
   }
   quick() { new QuickModal(this).open(); }
 
@@ -3366,11 +3470,12 @@ class QuickModal extends Modal {
   onOpen() {
     const c = this.contentEl; c.addClass('alf-sell'); c.addClass('all-quick'); let kind = 'happened', hand = false; const inp = h('input', '', c); inp.type = 'text'; inp.placeholder = 'What just happened?'; const g = h('div', 'all-quick-k', c), B = {};
     const pick = (k) => { kind = k; for (const x in B) B[x].classList.toggle('is-active', x === k); };
-    for (const [k, ic, l, , ch] of QUICK) { const b = (B[k] = h('button', '', g, `@${ic} ${l}`)); b.title = ch ? `or start the line with ${ch}` : ''; b.tabIndex = -1; b.onmousedown = (e) => e.preventDefault(); b.onclick = () => { hand = true; pick(k); inp.focus(); }; } pick(kind);
-    inp.oninput = () => { if (hand) return; const q = QUICK.find((x) => x[4] && inp.value.startsWith(x[4])); pick(q ? q[0] : /\?\s*$/.test(inp.value) ? 'questions' : 'happened'); };
+    const QK = quickKinds(this.t.c);
+    for (const [k, ic, l, , ch] of QK) { const b = (B[k] = h('button', '', g, `@${ic} ${l}`)); b.title = ch ? `or start the line with ${ch}` : ''; b.tabIndex = -1; b.onmousedown = (e) => e.preventDefault(); b.onclick = () => { hand = true; pick(k); inp.focus(); }; } pick(kind);
+    inp.oninput = () => { if (hand) return; const q = QK.find((x) => x[4] && inp.value.startsWith(x[4])); pick(q ? q[0] : /\?\s*$/.test(inp.value) ? 'questions' : 'happened'); };
     h('div', 'alm-hint', c, 'Enter saves · Shift+Enter saves and keeps writing · Tab changes the kind');
-    const save = async (stay) => { let v = inp.value.trim(); const q = QUICK.find((x) => x[0] === kind); if (q[4] && q[4] !== '"' && v.startsWith(q[4])) v = v.slice(1).trim(); if (!v) return; inp.value = ''; try { const f = await this.t.addQuick(kind, v); if (!f) { inp.value = v; return; } if (stay) { new Notice('Noted.'); hand = false; pick('happened'); } else { this.close(); new Notice(`Noted in ${f.basename}`); } } catch (e) { console.error(e); inp.value = v; new Notice('Could not save the note'); } };
-    inp.onkeydown = (e) => { if (e.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); save(e.shiftKey); } else if (e.key === 'Tab') { e.preventDefault(); hand = true; const i = QUICK.findIndex((x) => x[0] === kind); pick(QUICK[(i + (e.shiftKey ? QUICK.length - 1 : 1)) % QUICK.length][0]); } }; setTimeout(() => inp.focus(), 30);
+    const save = async (stay) => { let v = inp.value.trim(); const q = QK.find((x) => x[0] === kind); if (q[4] && q[4] !== '"' && v.startsWith(q[4])) v = v.slice(1).trim(); if (!v) return; inp.value = ''; try { const f = await this.t.addQuick(kind, v); if (!f) { inp.value = v; return; } if (stay) { new Notice('Noted.'); hand = false; pick('happened'); } else { this.close(); new Notice(`Noted in ${f.basename}`); } } catch (e) { console.error(e); inp.value = v; new Notice('Could not save the note'); } };
+    inp.onkeydown = (e) => { if (e.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); save(e.shiftKey); } else if (e.key === 'Tab') { e.preventDefault(); hand = true; const i = QK.findIndex((x) => x[0] === kind); pick(QK[(i + (e.shiftKey ? QK.length - 1 : 1)) % QK.length][0]); } }; setTimeout(() => inp.focus(), 30);
   }
   onClose() { this.contentEl.empty(); }
 }
@@ -3766,6 +3871,9 @@ class Sync {
   }
   offer() { // asked once, when there is a DM and a private folder
     const c = this.config(), d = this.dm(); if (!c || c.asked || !d || this.isDm() || this.meDm() || this.asking || this.myRoom() || this.c.privateRoot() === null || !this.c.settled()) return;
+    const wish = this.plugin.settings.shareDm; // answered when the private area was made
+    if (wish === false) { c.asked = true; this.setConfig(c); return; }
+    if (wish === true) { this.asking = true; this.shareMine().then(() => new Notice('The DM can see your private area now, the other players cannot. To change it, click the cloud at the bottom right.', 10000)).catch((e) => { console.warn('Althas sync', e); this.later('desk', 60000, () => this.deskWork()); }).then(() => { this.asking = false; }); return; }
     this.asking = true; this.number(d.pub).then((n) => new ShareModal(this, n).open());
   }
 
@@ -3845,10 +3953,10 @@ class ShareModal extends Modal {
     c.createEl('p', { text: 'The DM can then read ' + s.c.privateRoot() + ' live, and write there, for example to slip you a note. The other players see nothing of it.' });
     c.createEl('p', { cls: 'alx-soft', text: 'Number of the DM: ' + this.n + '. Ask the DM to read out the number in the Sync window, it must be the same.' });
     const no = async () => { const k = s.config(); k.asked = true; await s.setConfig(k); this.close(); };
-    new Setting(c).addButton((b) => b.setButtonText('Keep it private').onClick(no)).addButton((b) => b.setButtonText('Share with the DM').setCta().onClick(async () => { b.setDisabled(true); try { await s.shareMine(); new Notice('The DM can see your private folder now. You can take it back in the Sync window.', 8000); this.close(); } catch (e) { new Notice(e.message || String(e), 8000); b.setDisabled(false); } }));
+    new Setting(c).addButton((b) => b.setButtonText('Keep it private').onClick(no)).addButton((b) => b.setButtonText('Share with the DM').setCta().then((x) => setTimeout(() => x.buttonEl.focus(), 30)).onClick(async () => { b.setDisabled(true); try { await s.shareMine(); new Notice('The DM can see your private folder now. You can take it back in the Sync window.', 8000); this.close(); } catch (e) { new Notice(e.message || String(e), 8000); b.setDisabled(false); } }));
   }
   onClose() { this.s.asking = false; }
 }
 
 module.exports = AlthasMapPlugin;
-module.exports._test = { parseData, serialize, writeBlock, ensureDefaults, MapView, fmtDate, Companion, FinishModal, DateModal, KindModal, Features, More, Table, Lists, Tidy, QuickModal, Sync, SyncModal, ShareModal, parseInvite, syncApplyDiff, addUnder, ttsTile, ttsObj, ttsBanner, ttsScribe, ttsLetter, ttsImage, TTS_BASE, LUA_LETTER, LUA_SCRIBE, CHAR_ICONS, PosterModal, SellModal };
+module.exports._test = { parseData, serialize, writeBlock, ensureDefaults, MapView, fmtDate, Companion, FinishModal, DateModal, KindModal, Features, More, Table, Lists, Frame, Tidy, QuickModal, Sync, SyncModal, ShareModal, parseInvite, syncApplyDiff, addUnder, ttsTile, ttsObj, ttsBanner, ttsScribe, ttsLetter, ttsImage, TTS_BASE, LUA_LETTER, LUA_SCRIBE, CHAR_ICONS, PosterModal, SellModal };

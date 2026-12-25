@@ -36,7 +36,7 @@ class Features {
   }
   image(src, cb) { if (!src) return null; const im = new Image(); im.onload = () => cb && cb(im); im.src = src; return im; }
   sharedOf(type) { const r = this.c.sharedRoot(); if (r === null) return []; return this.c.files().filter((f) => f.path.startsWith(r + '/') && !this.c.isTemplate(f) && !/99 System\//.test(f.path) && (this.c.fm(f) || {}).type === type); }
-  privateOf(type) { const r = this.c.privateRoot(); if (r === null) return []; return this.c.files().filter((f) => f.path.startsWith(r + '/') && !this.c.isTemplate(f) && (this.c.fm(f) || {}).type === type); }
+  privateOf(type, from) { const r = from ? this.c.rootFor(from) : this.c.privateRoot(); if (r === null) return []; return this.c.filesIn(r).filter((f) => (this.c.fm(f) || {}).type === type); }
   nations() { return this.sharedOf('nation').sort((a, b) => a.basename.localeCompare(b.basename)); }
   linkNames(v) { return asList(v).map((x) => (linkText(x) || { path: String(x) }).path.split('/').pop().trim()).filter(Boolean); }
   nationOf(f, fm, depth) {
