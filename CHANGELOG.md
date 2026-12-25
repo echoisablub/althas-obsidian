@@ -1,5 +1,10 @@
 # What is new
 
+## 1.15.7
+- Every moodboard has a mixtape: Add a song, paste a link, done. Change or remove a song with the pencil.
+- Something you take back within a few seconds (a checkbox, a song) stays taken back.
+- On a moodboard you can drop a YouTube or Spotify song.
+
 ## 1.15.6
 - The welcome note START HIER goes to the trash by itself once your setup is done.
 

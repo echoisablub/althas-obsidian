@@ -218,10 +218,19 @@ class Sync {
   views(path) { const out = []; this.app.workspace.iterateAllLeaves((l) => { const v = l.view, cm = v && v.editor && v.editor.cm; if (!cm || !v.file || v.file.path !== path || !v.getMode) return; if (v.getMode() !== 'source') { if (this.bound) this.bound.delete(cm); return; } if (this.loaded.get(cm) === v.file) out.push(cm); }); return out; }
   based(r, state, at) { r.base = state; r.baseAt = at || Date.now(); }
   onDisk(r, data) { for (let i = r.ring.length - 1; i >= 0; i--) if (r.ring[i].text === data && Date.now() - r.ring[i].at < 20000) { /* an echo of our own writing, not news */ this.based(r, r.ring[i].state, r.ring[i].at); this.touch(r); return true; } return false; }
+  // Taking something back within a few seconds gives a text we have already seen. Written by a button or a checkbox in this app it is
+  // still news, only a file that arrives late from outside (or from an editor saving behind) is an echo. So writes in the app are noted.
+  watchWrites(p) {
+    const V = this.app.vault, W = this.wrote = new Map(), pr = V.process, mo = V.modify, note = (f, t) => { if (f && this.on) W.set(f.path, { t, at: Date.now() }); };
+    const editing = (f) => { let e = false; this.app.workspace.iterateAllLeaves((l) => { const v = l.view; if (v && v.file === f && v.getMode && v.getMode() === 'source') e = true; }); return e; };
+    const np = function (f, fn, o) { return pr.call(V, f, (t) => { const n = fn(t); if (n !== t && !fn._sync) note(f, n); return n; }, o); }, nm = function (f, t, o) { if (!editing(f)) note(f, t); return mo.call(V, f, t, o); };
+    V.process = np; V.modify = nm; p.register(() => { if (V.process === np) V.process = pr; if (V.modify === nm) V.modify = mo; });
+  }
+  isMine(path, data) { const w = this.wrote && this.wrote.get(path); if (!w || w.t !== data) return false; this.wrote.delete(path); return Date.now() - w.at < 20000; }
   // Brings text from this computer in. `base` is what the note looked like when we last touched it, so other people's newer lines survive.
   ingest(r, data) {
-    const now = syncText(r.doc).toString(); if (data === now) { this.based(r, syncState(r.doc)); this.touch(r); return; } if (this.onDisk(r, data)) return;
-    if (!r.base) return data; this.merge(r, data, 'disk'); return;
+    const now = syncText(r.doc).toString(); if (data === now) { this.based(r, syncState(r.doc)); this.touch(r); return; } const own = this.isMine(this.disk(r.id), data); if (!own && this.onDisk(r, data)) return;
+    if (!r.base) return data; this.merge(r, data, 'disk', own); return;
   }
   // `base` is always the state whose text is exactly what lies on the disk. New text from there is compared with it, never with a guess.
   // Only when two writes came faster than we could read, the state in between is looked up: the one `data` keeps the most of.
@@ -230,8 +239,8 @@ class Sync {
     if (r.base) { const d = new Yjs.Doc(); Yjs.applyUpdate(d, r.base); best = { state: r.base, c: cost(syncText(d).toString()) }; d.destroy(); }
     for (let i = r.ring.length - 1; i >= 0 && r.ring[i].at >= since && !(best && !best.c); i--) { const c = cost(r.ring[i].text); if (!best || c < best.c) best = { state: r.ring[i].state, c }; } return best && best.state;
   }
-  merge(r, data, origin) {
-    const from = new Yjs.Doc(); Yjs.applyUpdate(from, this.nearest(r, data, Math.max(r.baseAt || Date.now(), Date.now() - 20000))); const news = syncApplyDiff(from, data, 'x'); if (news) { this.mark(r); this.based(r, syncState(from)); this.recall(r, data, r.base); r.ext = Date.now(); Yjs.applyUpdate(r.doc, r.base, origin); this.mark(r); this.touch(r); } from.destroy(); return news;
+  merge(r, data, origin, own) {
+    const from = new Yjs.Doc(); Yjs.applyUpdate(from, own ? r.base : this.nearest(r, data, Math.max(r.baseAt || Date.now(), Date.now() - 20000))); const news = syncApplyDiff(from, data, 'x'); if (news) { this.mark(r); this.based(r, syncState(from)); this.recall(r, data, r.base); r.ext = Date.now(); Yjs.applyUpdate(r.doc, r.base, origin); this.mark(r); this.touch(r); } from.destroy(); return news;
   }
   // Looks at the file of an open note. True if somebody else (another plugin, another program) wrote to it.
   fromDisk(r) {
@@ -243,7 +252,7 @@ class Sync {
     this.known[id] = p; const vs = this.views(p);
     if (vs.length) { await this.fromDisk(r); vs.forEach((cm) => { if (!this.held.has(cm)) this.bind(cm, r); }); return; }
     const d = await V.read(f); if (d === syncText(r.doc).toString()) { this.mark(r); const b = syncState(r.doc); if (!r.base || b.length !== r.base.length || b.some((x, i) => x !== r.base[i])) { this.based(r, b); this.touch(r); } else r.baseAt = Date.now(); return; }
-    let lost = null, state = null, wrote = ''; await V.process(f, (data) => { lost = this.ingest(r, data) || null; state = syncState(r.doc); return (wrote = syncText(r.doc).toString()); });
+    let lost = null, state = null, wrote = ''; const put = (data) => { lost = this.ingest(r, data) || null; state = syncState(r.doc); return (wrote = syncText(r.doc).toString()); }; put._sync = true; await V.process(f, put);
     this.based(r, state); this.recall(r, wrote, state); this.touch(r); if (lost && lost.trim()) await this.keep(p, lost, 'before sync');
   }
   async hash(data) { return syncHex(await crypto.subtle.digest('SHA-256', data)); }
@@ -462,6 +471,7 @@ class Sync {
   events() {
     const p = this.plugin, V = this.app.vault, act = (f) => this.on && this.index && f instanceof TFile && this.inside(f.path);
     p.registerEvent(V.on('create', (f) => { if (act(f)) this.later('new' + f.path, 300, () => this.job(async () => { const g = this.file(f.path); if (!g || !this.ready) return; const id = this.idAt(g.path); if (!id) await this.addFile(g); else if (this.files.get(id).get('k') === 't') await this.syncFile(id); else await this.syncBinary(id); })); }));
+    this.watchWrites(p);
     p.registerEvent(V.on('modify', (f) => { if (!act(f)) return; const id = this.idAt(f.path); if (!id) { if (this.ready) this.later('new' + f.path, 300, () => this.job(() => (this.file(f.path) ? this.addFile(f) : null))); return; } if (this.files.get(id).get('k') === 't') { const x = this.recs.get(id); if (x && this.views(f.path).some((cm) => this.bound && this.bound.get(cm) === x)) this.fromDisk(x); else this.later('mod' + id, 60, () => this.job(() => this.syncFile(id))); } else if (this.ready) this.later('mod' + id, 800, () => this.job(() => this.syncBinary(id))); }));
     p.registerEvent(V.on('rename', (f, old) => {
       if (!this.on || !this.index) return; const pre = old + '/', list = f instanceof TFile ? [[Object.keys(this.known).find((id) => this.known[id] === old) || this.idOf(old), f.path]] : Object.keys(this.known).filter((id) => this.known[id].startsWith(pre)).map((id) => [id, f.path + '/' + this.known[id].slice(pre.length)]);
