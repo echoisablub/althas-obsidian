@@ -1,5 +1,9 @@
 # What is new
 
+## 1.15.4
+- Tidier private areas for new players, and a shorter cockpit for the DM.
+- Pages open for reading again when you come from a canvas or a board.
+
 ## 1.15.3
 - The moodboard looks right again (the new quote cards had got in its way).
 
