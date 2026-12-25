@@ -147,7 +147,7 @@ class Companion {
     p.registerEvent(this.app.workspace.on('file-open', () => { refresh(); this.readingAll(); }));
     p.registerEvent(this.app.metadataCache.on('changed', refresh));
     p.registerInterval(window.setInterval(() => { this.applyHeaders(true); this.cardIcons(document.body); }, 1500));
-    p.register(() => document.querySelectorAll('.alt-header').forEach((e) => e.remove()));
+    p.register(() => document.querySelectorAll('.alt-header').forEach((e) => { const k = e.closest('.markdown-preview-sizer, .cm-sizer'); if (k) k._altHd = null; e.remove(); }));
     refresh();
   }
   // Pages that draw themselves (home, map, cards, tables, sheets) open in reading view, so nobody sees raw code. Notes you write in stay as they are.
@@ -190,16 +190,27 @@ class Companion {
       }
       const hosts = [...v.containerEl.querySelectorAll('.cm-sizer, .markdown-preview-sizer')];
       for (const host of hosts) {
-        const old = host.querySelector(':scope > .alt-header');
-        if (!type) { if (old) old.remove(); continue; }
+        const old = host.querySelector(':scope > .alt-header, :scope > .mod-header > .alt-header');
+        if (!type) { host._altHd = null; if (old) old.remove(); continue; }
         if (old && old.dataset.sig === sig) continue;
         if (onlyMissing && old) continue;
-        if (old) old.remove();
-        const hd = this.buildHeader(f, fm || {}, type, title); hd.dataset.sig = sig;
-        const inl = host.querySelector(':scope > .inline-title') || host.querySelector(':scope > .mod-header');
-        if (inl) inl.insertAdjacentElement('afterend', hd); else host.prepend(hd);
+        const hd = this.buildHeader(f, fm || {}, type, title); hd.dataset.sig = sig; host._altHd = hd; host._altFor = f.path;
+        if (old) old.replaceWith(hd); else this.placeHeader(host, hd);
+        this.keepHeader(host, v);
       }
     });
+  }
+  placeHeader(host, hd) {
+    // reading view: inside Obsidian's own note header, which survives every redraw
+    const own = host.matches('.markdown-preview-sizer') && host.querySelector(':scope > .mod-header'); if (own) { own.append(hd); return; }
+    const inl = host.querySelector(':scope > .inline-title') || host.querySelector(':scope > .mod-header');
+    if (inl) inl.insertAdjacentElement('afterend', hd); else host.prepend(hd);
+  }
+  // Obsidian throws the header out whenever it redraws a note (every save). Put it back before anything is painted, or the page jumps.
+  keepHeader(host, v) {
+    if (host._altMo) return;
+    host._altMo = new MutationObserver(() => { const hd = host._altHd; if (hd && !host.contains(hd) && host.isConnected && v.file && v.file.path === host._altFor) this.placeHeader(host, hd); });
+    host._altMo.observe(host, { childList: true }); this.plugin.register(() => { host._altHd = null; host._altMo.disconnect(); });
   }
   chipLinks(row, values, from, cls) {
     for (const v of asList(values)) {

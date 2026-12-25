@@ -367,7 +367,8 @@ class MapView extends MarkdownRenderChild {
     this.buildDom();
     await this.loadImage();
     await this.reload();
-    this.fit();
+    if (this._gone) return;
+    this.fit(); this.takeOver();
     this.registerEvent(this.app.vault.on('modify', (f) => {
       if (f.path !== this.dataFile.path) return;
       clearTimeout(this._reloadT);
@@ -376,7 +377,20 @@ class MapView extends MarkdownRenderChild {
     this._ro = new ResizeObserver(() => this.render());
     this._ro.observe(this.canvas);
   }
-  onunload() { if (this._ro) this._ro.disconnect(); if (this.root && this.root.classList.contains('am-full')) { this.root.classList.remove('am-full'); if (this._placeholder) this._placeholder.remove(); this.root.remove(); } }
+  onunload() {
+    this._gone = true; if (this._ro) this._ro.disconnect(); if (!this.root) return;
+    // Obsidian may redraw the note underneath: the new map takes over zoom, tool and fullscreen
+    const full = this.root.classList.contains('am-full');
+    if (full || this.root.offsetWidth) this.plugin._mapHand = { path: this.sourcePath, t: Date.now(), view: this.view, w: this.canvas.clientWidth, full, tool: this.tool, selected: this.selected, side: this.sidePanel };
+    this.root.remove(); if (this._wikiT) clearTimeout(this._wikiT);
+  }
+  takeOver() {
+    const k = this.plugin._mapHand; if (!k || k.path !== this.sourcePath || Date.now() - k.t > 2500 || !this.root.offsetWidth) return; this.plugin._mapHand = null;
+    if (k.full) this.toggleFull(true);
+    this.tool = k.tool; if (k.selected && this.data.items.has(k.selected)) { this.selected = k.selected; this.sidePanel = k.side; }
+    if (Math.abs(this.canvas.clientWidth - k.w) < 3) this.view = k.view;
+    this.refreshToolbar(); this.render(); this.renderSide();
+  }
 
   loadImage() {
     return new Promise((res, rej) => {
@@ -404,9 +418,10 @@ class MapView extends MarkdownRenderChild {
 
   /* ---------- DOM ---------- */
   buildDom() {
-    const root = this.containerEl;
-    root.empty ? root.empty() : (root.innerHTML = '');
-    root.classList.add('am-root');
+    const host = this.containerEl;
+    host.empty ? host.empty() : (host.innerHTML = '');
+    host.classList.add('am-host');
+    const root = h('div', 'am-root', host);
     root.tabIndex = 0;
     ['mousedown', 'click', 'dblclick', 'pointerdown', 'touchstart', 'contextmenu'].forEach((ev) => root.addEventListener(ev, (e) => e.stopPropagation()));
     const auto = !this.cfg.height || this.cfg.height === 'auto';
@@ -419,8 +434,8 @@ class MapView extends MarkdownRenderChild {
         const hgt = Math.round(Math.max(320, Math.min(w * ratio + 10, window.innerHeight * 0.8)));
         root.style.setProperty('--am-height', hgt + 'px');
       };
-      this._ro = new ResizeObserver(() => fit()); this._ro.observe(root); this._fitHeight = fit;
-      this.register && this.register(() => this._ro.disconnect());
+      const ro = new ResizeObserver(() => fit()); ro.observe(root); this._fitHeight = fit;
+      this.register && this.register(() => ro.disconnect());
     }
     this.root = root;
 
@@ -441,7 +456,7 @@ class MapView extends MarkdownRenderChild {
     }
     this.colorInput = h('input', 'am-color', g2); this.colorInput.type = 'color'; this.colorInput.title = 'Custom colour';
     this.colorInput.oninput = () => this.setStyle({ color: this.colorInput.value });
-    const g3 = h('div', 'am-group', tb);
+    const g3 = this.opts = h('div', 'am-group am-opts');
     this.shapeSel = dropPicker(g3, 'shape', Object.keys(SHAPES), Object.values(SHAPES), (v) => this.setStyle({ shape: v }));
     this.dashSel = picker(g3, 'dash', Object.keys(DASHES), Object.values(DASHES).map((d) => d.label), (v) => this.setStyle({ dash: v }));
     this.widthSel = picker(g3, 'width', WIDTHS, ['Thin', 'Normal', 'Thick', 'Heavy'], (v) => this.setStyle({ width: Number(v) }));
@@ -475,6 +490,7 @@ class MapView extends MarkdownRenderChild {
     this.status = h('div', 'am-status', this.canvas);
     this.timebar = h('div', 'am-timebar', this.canvas); this.timebar.style.display = 'none';
     this.tip = h('div', 'am-tip', this.canvas);
+    this.canvas.appendChild(this.opts);
     this.side = h('div', 'am-side', this.canvas); // floating card that travels with the map
 
     this.svg.addEventListener('pointerdown', (e) => this.onDown(e));
@@ -489,20 +505,20 @@ class MapView extends MarkdownRenderChild {
   toggleFull(force) {
     const on = force !== undefined ? force : !this.root.classList.contains('am-full');
     if (on === this.root.classList.contains('am-full')) return;
+    const host = this.containerEl;
     if (on) {
-      // move the map to <body> so no transformed/scrolling ancestor can trap the fixed overlay
-      this._placeholder = document.createComment('althas-map');
-      this.root.parentNode.insertBefore(this._placeholder, this.root);
-      document.body.appendChild(this.root);
-      this.root.classList.add('am-full');
+      // the block keeps its height, so the note underneath doesn't move; the map itself goes to <body>, where nothing can clip it
+      const sc = this.root.closest('.markdown-preview-view, .cm-scroller'); this._back = sc && { el: sc, top: sc.scrollTop };
+      host.style.minHeight = host.offsetHeight + 'px';
+      this.root.classList.add('am-full'); document.body.appendChild(this.root);
     } else {
-      this.root.classList.remove('am-full');
-      if (this._placeholder && this._placeholder.parentNode) { this._placeholder.parentNode.insertBefore(this.root, this._placeholder); this._placeholder.remove(); }
-      else this.root.remove();
-      this._placeholder = null;
+      this.root.classList.remove('am-full'); host.appendChild(this.root); host.style.minHeight = '';
+      if (this._fitHeight) this._fitHeight();
+      const k = this._back; this._back = null; if (k && k.el.isConnected) k.el.scrollTop = k.top;
     }
     this.fullBtn.classList.toggle('is-active', on);
     this.root.focus({ preventScroll: true });
+    this.fit();
     setTimeout(() => this.fit(), 50);
   }
   select(parent, opts, title, onChange) {
@@ -523,6 +539,7 @@ class MapView extends MarkdownRenderChild {
     this.dashSel.el.style.display = this.widthSel.el.style.display = ['free', 'line', 'arrow', 'rect', 'ellipse', 'area'].includes(t) ? '' : 'none';
     this.fillChk.style.display = ['rect', 'ellipse', 'area'].includes(t) ? '' : 'none';
     this.eraseChk.style.display = t === 'erase' ? '' : 'none';
+    this.opts.style.display = ['marker', 'free', 'line', 'arrow', 'rect', 'ellipse', 'area', 'erase'].includes(t) ? '' : 'none';
     this.labelsBtn.classList.toggle('is-active', this.showLabels);
     if (this.fogBtn) this.fogBtn.classList.toggle('is-active', this.plugin.settings.fog !== false);
     if (this.routesBtn) { this.routesBtn.classList.toggle('is-active', this.showRoutes); this.timeBtn.classList.toggle('is-active', this.timeOn); }
@@ -830,7 +847,7 @@ class MapView extends MarkdownRenderChild {
     await this.store.mutate((d) => ids.forEach((id) => d.items.delete(id)));
   }
   selectItem(id) { this.selected = id; this.sidePanel = 'item'; this.render(); this.renderSide(); }
-  openLink(link) { this.app.workspace.openLinkText(String(link).replace(/^\[\[|\]\]$/g, ''), this.sourcePath, false); }
+  openLink(link) { this.toggleFull(false); this.app.workspace.openLinkText(String(link).replace(/^\[\[|\]\]$/g, ''), this.sourcePath, false); }
 
   /* ---------- rendering ---------- */
   allDates() {
@@ -1700,7 +1717,7 @@ class Companion {
     p.registerEvent(this.app.workspace.on('file-open', () => { refresh(); this.readingAll(); }));
     p.registerEvent(this.app.metadataCache.on('changed', refresh));
     p.registerInterval(window.setInterval(() => { this.applyHeaders(true); this.cardIcons(document.body); }, 1500));
-    p.register(() => document.querySelectorAll('.alt-header').forEach((e) => e.remove()));
+    p.register(() => document.querySelectorAll('.alt-header').forEach((e) => { const k = e.closest('.markdown-preview-sizer, .cm-sizer'); if (k) k._altHd = null; e.remove(); }));
     refresh();
   }
   // Pages that draw themselves (home, map, cards, tables, sheets) open in reading view, so nobody sees raw code. Notes you write in stay as they are.
@@ -1743,16 +1760,27 @@ class Companion {
       }
       const hosts = [...v.containerEl.querySelectorAll('.cm-sizer, .markdown-preview-sizer')];
       for (const host of hosts) {
-        const old = host.querySelector(':scope > .alt-header');
-        if (!type) { if (old) old.remove(); continue; }
+        const old = host.querySelector(':scope > .alt-header, :scope > .mod-header > .alt-header');
+        if (!type) { host._altHd = null; if (old) old.remove(); continue; }
         if (old && old.dataset.sig === sig) continue;
         if (onlyMissing && old) continue;
-        if (old) old.remove();
-        const hd = this.buildHeader(f, fm || {}, type, title); hd.dataset.sig = sig;
-        const inl = host.querySelector(':scope > .inline-title') || host.querySelector(':scope > .mod-header');
-        if (inl) inl.insertAdjacentElement('afterend', hd); else host.prepend(hd);
+        const hd = this.buildHeader(f, fm || {}, type, title); hd.dataset.sig = sig; host._altHd = hd; host._altFor = f.path;
+        if (old) old.replaceWith(hd); else this.placeHeader(host, hd);
+        this.keepHeader(host, v);
       }
     });
+  }
+  placeHeader(host, hd) {
+    // reading view: inside Obsidian's own note header, which survives every redraw
+    const own = host.matches('.markdown-preview-sizer') && host.querySelector(':scope > .mod-header'); if (own) { own.append(hd); return; }
+    const inl = host.querySelector(':scope > .inline-title') || host.querySelector(':scope > .mod-header');
+    if (inl) inl.insertAdjacentElement('afterend', hd); else host.prepend(hd);
+  }
+  // Obsidian throws the header out whenever it redraws a note (every save). Put it back before anything is painted, or the page jumps.
+  keepHeader(host, v) {
+    if (host._altMo) return;
+    host._altMo = new MutationObserver(() => { const hd = host._altHd; if (hd && !host.contains(hd) && host.isConnected && v.file && v.file.path === host._altFor) this.placeHeader(host, hd); });
+    host._altMo.observe(host, { childList: true }); this.plugin.register(() => { host._altHd = null; host._altMo.disconnect(); });
   }
   chipLinks(row, values, from, cls) {
     for (const v of asList(values)) {
