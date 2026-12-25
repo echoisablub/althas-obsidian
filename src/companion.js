@@ -772,7 +772,7 @@ class Companion {
     const shared = this.sharedRoot(); if (shared === null) return;
     const starter = this.app.vault.getAbstractFileByPath(this.join(shared, '99 System/Setup/Private Starter')); if (!starter || !starter.children) return;
     let name = this.s.userName;
-    if (!name) { const w = await new Promise((r) => new WhoModal(this.app, r).open()); if (!w) return; name = this.s.userName = w.name; if (!/^(dm|gm)$/i.test(name)) this.s.shareDm = w.share; }
+    if (!name) { const w = await new Promise((r) => new WhoModal(this.app, this.plugin.scheme, r).open()); if (!w) return; name = this.s.userName = w.name; if (!/^(dm|gm)$/i.test(name)) this.s.shareDm = w.share; }
     const root = this.join(this.campaignRoot(), safeName(name)), dm = /^(dm|gm)$/i.test(name);
     if (this.app.vault.getAbstractFileByPath(root)) { this.s.privateFolder = root; await this.plugin.saveSettings(); return; }
     // what the shared character note already says goes in by itself
@@ -879,7 +879,7 @@ class FinishModal extends Modal {
 
 // First start: the name, and openly whether the DM may see the private area (on unless switched off)
 class WhoModal extends Modal {
-  constructor(app, done) { super(app); this.done = done; this.share = true; this.name = ''; }
+  constructor(app, scheme, done) { super(app); this.scheme = scheme; this.done = done; this.share = true; this.name = ''; }
   onOpen() {
     const c = this.contentEl; this.modalEl.addClass('alx-modal'); this.titleEl.setText('Who are you?'); let row, err;
     const ok = () => { const n = this.name.trim(); if (!n) { err.setText('Type a name first.'); return; } this.res = { name: n, share: this.share }; this.close(); };
@@ -887,6 +887,7 @@ class WhoModal extends Modal {
     input.oninput = () => { this.name = input.value; row.settingEl.toggle(!/^\s*(dm|gm)\s*$/i.test(this.name)); }; input.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ok(); } };
     c.createEl('p', { cls: 'alx-soft', text: 'You get a private area with this name.' });
     row = new Setting(c).setName('Share it with the DM').setDesc('The DM can read and write in your private area. The other players never see it.').addToggle((t) => t.setValue(true).onChange((v) => { this.share = v; }));
+    c.createEl('p', { cls: 'alx-soft', text: 'Pick your colours. You can change them any time.' }); this.scheme.picker(c);
     err = c.createDiv({ cls: 'alx-err' }); new Setting(c).addButton((b) => b.setButtonText('OK').setCta().onClick(ok)); setTimeout(() => input.focus(), 30);
   }
   onClose() { this.done(this.res || null); }

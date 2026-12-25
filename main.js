@@ -1435,7 +1435,7 @@ class AlthasMapPlugin extends Plugin {
       box.textContent = `Map data – ${d.items.size} markings on ${d.layers.size || 3} layers by ${authors.size} people. Managed by the Althas Map plugin; edit on the map.`;
     });
     this.addSettingTab(new AlthasMapSettingTab(this.app, this));
-    this.companion = new Companion(this); this.features = new Features(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install(); this.lists = new Lists(this); this.lists.install(); this.frame = new Frame(this); this.frame.install(); this.web = new Web(this); this.web.install(); this.persona = new Persona(this); this.persona.install(); this.tidy = new Tidy(this); this.tidy.install(); this.sync = new Sync(this); this.sync.install();
+    this.scheme = new Scheme(this); this.scheme.install(); this.companion = new Companion(this); this.features = new Features(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install(); this.lists = new Lists(this); this.lists.install(); this.frame = new Frame(this); this.frame.install(); this.web = new Web(this); this.web.install(); this.persona = new Persona(this); this.persona.install(); this.mood = new Mood(this); this.mood.install(); this.tidy = new Tidy(this); this.tidy.install(); this.sync = new Sync(this); this.sync.install();
     this.addCommand({ id: 'check-update', name: 'Check for plugin updates', callback: () => this.checkUpdate(true) });
     this.app.workspace.onLayoutReady(() => { setTimeout(() => this.checkUpdate(false), 15000); });
     this.registerInterval(window.setInterval(() => this.checkUpdate(false), 6 * 3600 * 1000));
@@ -1535,6 +1535,7 @@ class AlthasMapSettingTab extends PluginSettingTab {
     c.createEl('h3', { text: 'Automation' });
     const tog = (key, name, desc) => new Setting(c).setName(name).setDesc(desc).addToggle((t) => t.setValue(this.plugin.settings[key] !== false).onChange(async (v) => { this.plugin.settings[key] = v; await this.plugin.saveSettings(); if (key === 'headers') this.plugin.companion.applyHeaders(false); }));
     tog('headers', 'Pretty note headers', 'Header with portrait, badges and links on NPC, place, nation, session, quest … notes.');
+    new Setting(containerEl).setName('My colours').setDesc('Only for you, on this computer.').addButton((b) => b.setButtonText('Choose').onClick(() => new SchemeModal(this.app, this.plugin.scheme).open()));
     tog('readPages', 'Open finished pages for reading', 'Home pages, map, cards, tables, character sheets … open in reading view. The pencil at the top right switches to editing.');
     tog('tidy', 'Slim sidebar', 'Shows only Home, live notes, quick note and new on the left and hides the system folders. The three dots bring everything back.');
     tog('moods', 'Nation moods', 'Notes take the colour of their nation, with a little snow, sparks, leaves … on the picture.');
@@ -2324,7 +2325,7 @@ class Companion {
     const shared = this.sharedRoot(); if (shared === null) return;
     const starter = this.app.vault.getAbstractFileByPath(this.join(shared, '99 System/Setup/Private Starter')); if (!starter || !starter.children) return;
     let name = this.s.userName;
-    if (!name) { const w = await new Promise((r) => new WhoModal(this.app, r).open()); if (!w) return; name = this.s.userName = w.name; if (!/^(dm|gm)$/i.test(name)) this.s.shareDm = w.share; }
+    if (!name) { const w = await new Promise((r) => new WhoModal(this.app, this.plugin.scheme, r).open()); if (!w) return; name = this.s.userName = w.name; if (!/^(dm|gm)$/i.test(name)) this.s.shareDm = w.share; }
     const root = this.join(this.campaignRoot(), safeName(name)), dm = /^(dm|gm)$/i.test(name);
     if (this.app.vault.getAbstractFileByPath(root)) { this.s.privateFolder = root; await this.plugin.saveSettings(); return; }
     // what the shared character note already says goes in by itself
@@ -2431,7 +2432,7 @@ class FinishModal extends Modal {
 
 // First start: the name, and openly whether the DM may see the private area (on unless switched off)
 class WhoModal extends Modal {
-  constructor(app, done) { super(app); this.done = done; this.share = true; this.name = ''; }
+  constructor(app, scheme, done) { super(app); this.scheme = scheme; this.done = done; this.share = true; this.name = ''; }
   onOpen() {
     const c = this.contentEl; this.modalEl.addClass('alx-modal'); this.titleEl.setText('Who are you?'); let row, err;
     const ok = () => { const n = this.name.trim(); if (!n) { err.setText('Type a name first.'); return; } this.res = { name: n, share: this.share }; this.close(); };
@@ -2439,6 +2440,7 @@ class WhoModal extends Modal {
     input.oninput = () => { this.name = input.value; row.settingEl.toggle(!/^\s*(dm|gm)\s*$/i.test(this.name)); }; input.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ok(); } };
     c.createEl('p', { cls: 'alx-soft', text: 'You get a private area with this name.' });
     row = new Setting(c).setName('Share it with the DM').setDesc('The DM can read and write in your private area. The other players never see it.').addToggle((t) => t.setValue(true).onChange((v) => { this.share = v; }));
+    c.createEl('p', { cls: 'alx-soft', text: 'Pick your colours. You can change them any time.' }); this.scheme.picker(c);
     err = c.createDiv({ cls: 'alx-err' }); new Setting(c).addButton((b) => b.setButtonText('OK').setCta().onClick(ok)); setTimeout(() => input.focus(), 30);
   }
   onClose() { this.done(this.res || null); }
@@ -3495,7 +3497,7 @@ class Persona {
       const chips = h('div', 'alp-chips', box), chip = (ic, t, fn) => { const b = h('button', 'alp-chip', chips); setIco(b, ic); h('span', '', b, t); b.onclick = fn; }, go = (n) => (e) => this.f.go(n, e);
       let when = 'Set the next session'; if (next) { const d = new Date(next + 'T00:00'), n0 = new Date(); n0.setHours(0, 0, 0, 0); const k = Math.round((d - n0) / 864e5); when = k < 0 ? 'Set the next session' : k === 0 ? 'We play today' : k === 1 ? 'We play tomorrow' : `We play in ${k} days`; }
       chip('calendar-clock', when, () => new DateModal(this.c, 'next').open()); chip('sun-moon', day || 'Set the in-game day', () => new DateModal(this.c, 'ingame').open()); chip('handshake', `${me} owe me, I owe ${fav.length - me}`, go('My Ledger')); chip('message-circle-question', `${rum} ${rum === 1 ? 'rumor' : 'rumors'} to sell`, go('Black Market'));
-      const doors = h('div', 'alp-doors', box); all('door').forEach((v) => { const [l, t, ic, sub] = v.split('|').map((x) => x.trim()), b = h('button', 'alp-door', doors); setIco(h('i', '', b), ic || 'file-text'); h('b', '', b, l); if (sub) h('small', '', b, sub); b.onclick = go(t || l); });
+      const rows = cfg.lines.some(([k]) => k === 'row') ? h('div', 'alp-rows', box) : null; let doors = rows ? null : h('div', 'alp-doors', box); cfg.lines.forEach(([kk, v]) => { if (kk === 'row') { const rw = h('div', 'alp-row', rows); h('b', '', rw, v); doors = h('div', 'alp-doors', rw); return; } if (kk !== 'door' || !doors) return; const [l, t, ic, sub] = v.split('|').map((x) => x.trim()), b = h('button', 'alp-door', doors); setIco(h('i', '', b), ic || 'file-text'); h('b', '', b, l); if (sub) h('small', '', b, sub); b.onclick = go(t || l); });
       const act = h('div', 'alt-actions', box), btn = (ic, l, fn, c) => { const b = h('button', 'alt-action ' + (c || ''), act); setIco(b, ic); h('span', '', b, l); b.onclick = fn; }; btn('zap', 'Live notes', () => this.c.startLive(), 'is-primary'); btn('plus', 'New …', () => this.c.quickNew()); all('link').forEach((v) => { const [l, t, ic] = v.split('|').map((x) => x.trim()); btn(ic || 'file-text', l, go(t || l), 'is-link'); });
     };
     this.f.live(el, ctx, draw);
@@ -3567,6 +3569,106 @@ class Persona {
     ['Armada', 'Hilltop', 'Jesthaen', 'Polaris', 'Voldaen'].forEach((n) => { const st = nationStyle(n), b = h('button', '', tabs); b.style.setProperty('--nat', st.color); setIco(b, st.icon); h('span', '', b, n); b.onclick = () => { tabs.querySelectorAll('button').forEach((x) => x.classList.toggle('is-on', x === b)); roll(n).catch(console.error); }; }); h('div', 'alm-hint', out, 'Where are you right now?');
   }
   install() { const p = this.plugin; for (const [n, fn] of [['persona', this.personaBlock], ['ledger', this.ledgerBlock], ['secrets', this.secretsBlock], ['cues', this.cuesBlock], ['someone', this.someoneBlock]]) p.registerMarkdownCodeBlockProcessor('althas-' + n, (s, el, ctx) => fn.call(this, s, el, ctx)); }
+}
+
+// ===================== Althas moodboard: a wall you drop pictures on: ```althas-moodboard =====================
+// "# Group" starts a group. Lines: pic: file or address | caption | by whom | link · pin: Pinterest number | caption | by whom · color: #hex | name · word: text · sense: title | text | icon · note: scribbled text · song: side | title | artist | why · playlist: Spotify link · style: grunge
+class PictureModal extends Modal {
+  constructor(app, wall, it, src) { super(app); this.w = wall; this.it = it; this.src = src; }
+  onOpen() {
+    this.modalEl.addClass('alq-modal'); const c = this.contentEl, it = this.it, i = h('img', '', c); i.src = this.src; i.alt = it.v[1] || ''; const b = h('div', 'alq-mb', c), t = h('div', '', b); if (it.v[1]) h('b', '', t, it.v[1]); if (it.v[2]) h('small', '', t, it.v[2]); const r = h('div', 'alq-ma', b), btn = (ic, l, fn) => { const x = h('button', '', r); setIco(x, ic); h('span', '', x, l); x.onclick = fn; };
+    const url = it.v[3] || (/^https?:/.test(it.v[0]) ? it.v[0] : ''); if (/^https?:/.test(url)) btn('external-link', 'Source', () => window.open(url)); btn('pencil', 'Caption', async () => { const v = await this.w.plugin.more.ask('Caption', it.v[1] || '', 'What is it for?'); if (v === null || v === undefined) return; this.close(); await this.w.edit(this.w.path, (L) => { const n = it.v.slice(); while (n.length < 2) n.push(''); n[1] = v.replace(/\|/g, '/').trim(); L[it.i] = `${it.k}: ${n.join(' | ').replace(/[\s|]+$/, '')}`; }, it); });
+    btn('trash-2', 'Take down', async () => { this.close(); await this.w.edit(this.w.path, (L) => { L.splice(it.i, 1); }, it); });
+  }
+  onClose() { this.contentEl.empty(); }
+}
+class Mood {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.group = {}; }
+  // changes only the lines inside the block; "same" makes sure the line is still the one that was clicked
+  async edit(path, fn, same) {
+    const f = this.app.vault.getAbstractFileByPath(path); if (!f) return; let ok = true;
+    await this.app.vault.process(f, (t) => { const m = t.match(/^```althas-moodboard[^\n]*\n([\s\S]*?)^```/m); if (!m) { ok = false; return t; } const L = m[1].replace(/\n$/, '').split('\n'); if (same && L[same.i] !== same.raw) { ok = false; return t; } fn(L); const at = m.index + m[0].indexOf('\n') + 1; return t.slice(0, at) + (L.length ? L.join('\n') + '\n' : '') + t.slice(at + m[1].length); });
+    if (!ok) new Notice('The wall has changed in the meantime. Please try again.');
+  }
+  add(path, lines) { const g = this.group[path]; return this.edit(path, (L) => { while (L.length && !L[L.length - 1].trim()) L.pop(); let at = L.length; if (g) { const i = L.findIndex((l) => l.replace(/^#\s*/, '').split('|')[0].trim() === g && /^#/.test(l)); if (i >= 0) { at = L.findIndex((l, j) => j > i && /^#\s/.test(l)); if (at < 0) at = L.length; while (at > i + 1 && !L[at - 1].trim()) at--; } } L.splice(at, 0, ...lines); }); }
+  async folder(path) { const root = this.c.rootFor(path), base = root === null ? path.split('/').slice(0, -1).join('/') : this.c.findFolder(root, 'Assets') || this.c.join(root, 'Assets'), d = this.c.join(base, 'Moodboard'); await this.c.ensureFolder(d); return d; }
+  async keep(path, name, data) { const d = await this.folder(path), dot = name.lastIndexOf('.'), stem = safeName(dot > 0 ? name.slice(0, dot) : name) || 'Picture', ext = (dot > 0 ? name.slice(dot + 1) : 'jpg').toLowerCase(); let p = this.c.join(d, `${stem}.${ext}`), i = 2; while (this.app.vault.getAbstractFileByPath(p) || this.app.metadataCache.getFirstLinkpathDest(p.split('/').pop(), '')) p = this.c.join(d, `${stem} ${i++}.${ext}`); await this.app.vault.createBinary(p, data); return p.split('/').pop(); }
+  // files, pictures from a web page, Pinterest pins or copied pictures
+  async take(path, dt) {
+    const html = dt.getData('text/html') || '', url = (dt.getData('text/uri-list') || dt.getData('text/plain') || '').split('\n').find((x) => /^https?:/.test(x)) || '', pin = (url + ' ' + html).match(/pinterest\.[a-z.]+\/pin\/(?:[\w-]*--)?(\d{6,})/), files = [...(dt.files || [])].filter((f) => /^image\//.test(f.type)), out = [];
+    if (pin) out.push(`pin: ${pin[1]}`); else if (files.length) { for (const f of files) { if (f.size > 25 * 1024 * 1024) { new Notice(`${f.name} is too big (25 MB at most).`); continue; } const named = f.name && !/^image\.\w+$/i.test(f.name); out.push(`pic: ${await this.keep(path, named ? f.name : `Picture ${today()}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/\+.*/, '')}`, await f.arrayBuffer())}`); } } else { const sp = url.match(/open\.spotify\.com\/[^\s?]+/); if (sp) { await this.add(path, [`playlist: https://${sp[0]}`]); return; } const src = (html.match(/<img[^>]+src="(https?:[^"]+)"/i) || [])[1], u = src || url; if (u) out.push(`pic: ${u.replace(/&amp;/g, '&').replace(/\|/g, '%7C')}`); }
+    if (!out.length) { new Notice('There is no picture in there.'); return; } await this.add(path, out);
+  }
+  async localise(path, items) {
+    let n = 0; const done = []; for (const it of items) { try { const r = await obsidian.requestUrl({ url: it.v[0] }), ty = String((r.headers || {})['content-type'] || (r.headers || {})['Content-Type'] || ''); if (!/^image\//.test(ty)) throw new Error('not a picture'); const name = await this.keep(path, `${it.v[1] || 'Picture'}.${ty.split('/')[1].split(/[;+]/)[0].replace('jpeg', 'jpg')}`, r.arrayBuffer); done.push([it, name]); n++; } catch (e) { console.warn('Althas moodboard', it.v[0], e); } }
+    if (done.length) await this.edit(path, (L) => { for (const [it, name] of done) if (L[it.i] === it.raw) { const v = it.v.slice(); if (!v[3]) { while (v.length < 4) v.push(''); v[3] = v[0]; } v[0] = name; L[it.i] = 'pic: ' + v.join(' | '); } }); new Notice(n === items.length ? n === 1 ? "The picture is in your folder now." : `${n} pictures are in your folder now.` : `${n} of ${items.length} saved. The others could not be reached.`);
+  }
+  block(source, el, ctx) {
+    const path = ctx.sourcePath, own = this.c.rootFor(path) === this.c.privateRoot(), box = h('div', 'alq', el), G = [], items = []; let g = '';
+    source.split('\n').forEach((raw, i) => { const t = raw.match(/^#\s+(.+)$/), m = raw.match(/^(pic|pin|color|word|note|sense|song|playlist|style):\s*(.+?)\s*$/); if (t && !/^#[0-9a-f]{3,8}\b/i.test(raw)) { g = t[1].split('|')[0].trim(); if (!G.includes(g)) G.push(g); } else if (m && m[1] === 'style') box.classList.add('is-' + slug(m[2])); else if (m) items.push({ i, raw, g, k: m[1], v: m[2].split('|').map((x) => x.trim()) }); });
+    if (this.group[path] && !G.includes(this.group[path])) delete this.group[path]; const bar = h('div', 'alq-bar', box), strip = h('div', 'alq-strip', box), wall = h('div', 'alq-wall', box), tapes = h('div', 'alq-tapes', box), chips = [], show = () => { const s = this.group[path]; chips.forEach(([b, n]) => { b.classList.toggle('is-on', (s || '') === n); b.setAttribute('aria-pressed', String((s || '') === n)); }); box.querySelectorAll('.alq-t').forEach((t) => { t.style.display = !s || t.dataset.g === s ? '' : 'none'; }); };
+    if (G.length > 1) for (const n of ['', ...G]) { const b = h('button', 'alq-chip', bar, n || 'Everything'); chips.push([b, n]); b.onclick = () => { if (n) this.group[path] = n; else delete this.group[path]; show(); }; } h('span', 'alq-gap', bar);
+    if (own) {
+      const inp = h('input', '', bar); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true; inp.style.display = 'none'; inp.onchange = () => { this.take(path, { getData: () => '', files: inp.files }).catch(fail); }; const web = items.filter((x) => x.k === 'pic' && /^https?:/.test(x.v[0])); if (web.length) { const s = h('button', 'alq-act', bar, '@download Save web pictures'); s.title = 'Puts a copy into your folder, so they also show without internet'; s.onclick = () => { s.disabled = true; this.localise(path, web).catch(fail); }; }
+      const a = h('button', 'alq-act', bar, '@image-plus Add pictures'); a.onclick = () => inp.click();
+    }
+    const fail = (e) => { console.error(e); new Notice('Could not put that on the wall'); }, seeded1 = seeded(path), colors = {}, songs = {}, lum = (x) => { const n = x.length < 7 ? x.slice(1, 4).split('').map((q) => q + q).join('') : x.slice(1, 7), v = parseInt(n, 16); return (0.3 * (v >> 16) + 0.59 * ((v >> 8) & 255) + 0.11 * (v & 255)) / 255; }, tile = (it, cls) => { const t = h('div', 'alq-t ' + cls, cls === 'is-colors' ? strip : wall); t.dataset.g = it.g; t.style.setProperty('--tilt', ((seeded1() - 0.5) * 2.6).toFixed(2) + 'deg'); return t; };
+    for (const it of items) {
+      const [a, b, c] = it.v;
+      if (it.k === 'pic') {
+        const f = /^https?:/.test(a) ? null : this.app.metadataCache.getFirstLinkpathDest(a.replace(/^!?\[\[|\]\]$/g, ''), path), src = f ? this.app.vault.getResourcePath(f) : /^https?:/.test(a) ? a : ''; const t = tile(it, 'is-pic'), bt = h('button', 'alq-p', t); bt.setAttribute('aria-label', b || 'Picture'); const fr = h('i', '', bt), im = h('img', '', fr), cut = Number((String(it.v[4] || '').match(/^crop (\d+)/) || [])[1]) || 0; if (cut) im.style.transform = `scale(${(100 / (100 - 2 * Math.min(30, cut))).toFixed(3)})`; im.loading = 'lazy'; im.alt = b || ''; const gone = () => { fr.remove(); const lo = h('div', 'alq-lost', bt, f || src ? 'This picture cannot be reached right now.' : `"${a}" is not here yet.`); bt.prepend(lo); }; im.onerror = gone; if (src) im.src = src; else gone(); if (b) h('span', '', bt, b); bt.onclick = () => { this.path = path; new PictureModal(this.app, this, it, src).open(); };
+      } else if (it.k === 'pin') { const id = a.replace(/\D/g, ''); if (!id) continue; const t = tile(it, 'is-pin'), w = h('div', 'alq-if', t), fr = h('iframe', '', w); fr.src = `https://assets.pinterest.com/ext/embed.html?id=${id}`; fr.loading = 'lazy'; fr.setAttribute('scrolling', 'no'); fr.title = b || 'Pinterest pin'; const ft = h('div', 'alq-pf', t); h('span', '', ft, [b, c].filter(Boolean).join(', ')); if (own) { const x = h('button', '', ft); setIco(x, 'x'); x.title = 'Take down'; x.setAttribute('aria-label', 'Take down'); x.onclick = () => this.edit(path, (L) => { L.splice(it.i, 1); }, it).catch(fail); }
+      } else if (it.k === 'color') { if (!/^#[0-9a-f]{3,8}$/i.test(a)) continue; const t = colors[it.g] || (colors[it.g] = tile(it, 'is-colors')), s = h('button', '', t); h('i', '', s).style.background = a; const tx = lum(a) > 0.45 ? '#241a16' : '#fff'; h('b', '', s, b || a).style.color = tx; h('small', '', s, a).style.color = tx; s.title = 'Copy this colour'; s.onclick = async () => { await navigator.clipboard.writeText(a); new Notice(`${a} copied`); };
+      } else if (it.k === 'word' || it.k === 'note') h('p', '', tile(it, 'is-' + it.k), it.v.join(' | ')); else if (it.k === 'song') { (songs[it.g] = songs[it.g] || []).push(it); } else if (it.k === 'playlist') { const m = a.match(/open\.spotify\.com\/(?:intl-\w+\/)?(playlist|album|track)\/(\w+)/); if (!m) continue; const t = h('div', 'alq-t is-spot', tapes), fr = h('iframe', '', t); t.dataset.g = it.g; fr.src = `https://open.spotify.com/embed/${m[1]}/${m[2]}?theme=0`; fr.title = b || 'Playlist'; fr.loading = 'lazy'; fr.allow = 'encrypted-media; clipboard-write'; } else { const t = tile(it, 'is-sense'); setIco(h('i', '', t), c || 'sparkles'); h('b', '', t, a); h('span', '', t, b || ''); }
+    }
+    for (const gr in songs) {
+      const t = h('div', 'alq-t is-tape', tapes), top = h('div', 'alq-cass', t); t.dataset.g = gr; h('i', '', top); h('b', '', top, gr || 'Mixtape'); h('i', '', top); const S = {}; songs[gr].forEach((it) => { (S[it.v[0]] = S[it.v[0]] || []).push(it.v); }); const cols = h('div', 'alq-sides', t);
+      for (const sd in S) { const d = h('div', '', cols); h('b', '', d, sd); const ol = h('ol', '', d); S[sd].forEach(([, n, ar, why]) => { const li = h('li', '', ol), w = h('div', '', li); h('strong', '', w, n); h('span', '', w, ar || ''); if (why) h('small', '', w, why); const q = encodeURIComponent(`${n} ${ar || ''}`.trim()); for (const [ic, l, u] of [['music', 'Spotify', `https://open.spotify.com/search/${q}`], ['play', 'YouTube', `https://www.youtube.com/results?search_query=${q}`]]) { const x = h('button', '', li); setIco(x, ic); x.title = `Find it on ${l}`; x.setAttribute('aria-label', `${n} on ${l}`); x.onclick = () => window.open(u); } }); }
+      const cp = h('button', 'alq-copy', t, '@copy Copy the list'); cp.onclick = async () => { await navigator.clipboard.writeText(songs[gr].map((it) => `${it.v[2]} - ${it.v[1]}`).join('\n')); new Notice('Copied, one song per line.'); };
+    }
+    if (own) {
+      const z = h('button', 'alq-drop', box, '@image-plus Drop pictures anywhere here, or click and paste one'); z.onclick = () => box.focus(); box.tabIndex = -1; let depth = 0; const has = (e) => e.dataTransfer && [...e.dataTransfer.types].some((x) => /Files|text\/(uri-list|html|plain)/.test(x));
+      box.addEventListener('dragenter', (e) => { if (!has(e)) return; e.preventDefault(); depth++; box.classList.add('is-over'); }); box.addEventListener('dragover', (e) => { if (has(e)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; } }); box.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) box.classList.remove('is-over'); });
+      box.addEventListener('drop', (e) => { if (!has(e)) return; e.preventDefault(); e.stopPropagation(); depth = 0; box.classList.remove('is-over'); this.take(path, e.dataTransfer).catch(fail); }); box.addEventListener('paste', (e) => { if (!e.clipboardData || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return; e.preventDefault(); e.stopPropagation(); this.take(path, e.clipboardData).catch(fail); });
+    }
+    show();
+  }
+  install() { this.plugin.registerMarkdownCodeBlockProcessor('althas-moodboard', (s, el, ctx) => this.block(s, el, ctx)); }
+}
+
+// ===================== Althas colours: one calm scheme per person, chosen on this computer only =====================
+// a = main colour, b = second colour, then the backgrounds from light to dark (used by the AnuPpuccin theme)
+const SCHEMES = {
+  iris: ['Iris', '#b4befe', '#cba6f7', ['88,91,112', '69,71,90', '49,50,68', '30,30,46', '24,24,37', '17,17,27']],
+  moth: ['Moth', '#e09aa2', '#ead2ba', ['106,84,92', '82,64,72', '58,45,52', '33,25,30', '26,20,24', '19,14,18']],
+  lamp: ['Lamplight', '#efc083', '#e6d6bd', ['105,92,82', '80,70,63', '56,48,45', '32,27,28', '25,21,23', '18,15,17']],
+  ember: ['Ember', '#f0a071', '#f3d3a4', ['110,86,75', '85,66,58', '60,46,41', '35,26,24', '27,20,19', '20,14,14']],
+  forest: ['Forest', '#a9cc8c', '#ddd0a0', ['84,100,86', '64,78,67', '45,55,48', '25,32,28', '19,25,22', '14,19,16']],
+  tide: ['Tide', '#83cbd6', '#c4dccf', ['78,98,112', '59,76,88', '41,54,64', '22,31,39', '17,24,31', '12,18,24']],
+  slate: ['Slate', '#c3ccd8', '#e6e2da', ['92,96,104', '71,74,81', '50,53,59', '29,31,35', '22,24,28', '16,18,21']],
+};
+const hexRgb = (x) => { const v = parseInt(x.slice(1), 16); return `${v >> 16}, ${(v >> 8) & 255}, ${v & 255}`; };
+class SchemeModal extends Modal {
+  constructor(app, s) { super(app); this.s = s; }
+  onOpen() { this.titleEl.setText('My colours'); this.contentEl.createEl('p', { cls: 'alx-soft', text: 'Only for you, on this computer. The others keep theirs.' }); this.s.picker(this.contentEl); new Setting(this.contentEl).addButton((b) => b.setButtonText('Done').setCta().onClick(() => this.close())); }
+  onClose() { this.contentEl.empty(); }
+}
+class Scheme {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; }
+  get id() { return SCHEMES[this.plugin.settings.scheme] ? this.plugin.settings.scheme : 'iris'; }
+  vars() {
+    const [, a, b, bg] = SCHEMES[this.id], v = { '--alx-a': a, '--alx-b': b, '--alx-a-rgb': hexRgb(a), '--alx-b-rgb': hexRgb(b), '--ctp-accent': hexRgb(a) }; ['surface2', 'surface1', 'surface0', 'base', 'mantle', 'crust'].forEach((k, i) => { v['--ctp-custom-' + k] = bg[i].split(',').join(', '); });
+    for (const k of ['mauve', 'lavender']) v['--ctp-' + k] = hexRgb(a); for (const k of ['pink', 'flamingo', 'rosewater']) v['--ctp-' + k] = hexRgb(b); v['--h1-color'] = 'var(--text-normal)'; for (let i = 2; i < 7; i++) v[`--h${i}-color`] = b; return v;
+  }
+  apply() { this.clear(); const on = this.plugin.settings.scheme !== 'off', st = document.body.style; document.body.classList.toggle('alx-scheme', on); if (!on) return; const dark = document.body.classList.contains('theme-dark'); for (const [k, x] of Object.entries(this.vars())) if (dark || /^--alx/.test(k)) st.setProperty(k, x); }
+  clear() { document.body.classList.remove('alx-scheme'); for (const k of Object.keys(this.vars())) document.body.style.removeProperty(k); }
+  async pick(id) { this.plugin.settings.scheme = id; this.apply(); await this.plugin.saveSettings(); }
+  picker(el) {
+    const row = h('div', 'alx-schemes', el), B = {}; row.setAttribute('role', 'group'); row.setAttribute('aria-label', 'Colours');
+    for (const [id, [n, a, b, bg]] of Object.entries(SCHEMES)) { const x = (B[id] = h('button', '', row)); x.type = 'button'; const s = h('i', '', x); s.style.background = `rgb(${bg[3]})`; h('u', '', s).style.background = a; h('u', '', s).style.background = b; h('span', '', x, n); x.onclick = (e) => { e.preventDefault(); this.pick(id).catch(console.error); mark(); }; }
+    const mark = () => { for (const id in B) { B[id].classList.toggle('is-on', id === this.id); B[id].setAttribute('aria-pressed', String(id === this.id)); } }; mark(); return row;
+  }
+  install() { this.apply(); const p = this.plugin; p.registerEvent(this.app.workspace.on('css-change', () => this.apply())); p.register(() => this.clear()); p.addCommand({ id: 'my-colours', name: 'Choose my colours', callback: () => new SchemeModal(this.app, this).open() }); }
 }
 
 // ===================== Althas tidy: what is new, quick note, slim sidebar =====================
@@ -4135,4 +4237,4 @@ class ShareModal extends Modal {
 }
 
 module.exports = AlthasMapPlugin;
-module.exports._test = { parseData, serialize, writeBlock, ensureDefaults, MapView, fmtDate, Companion, FinishModal, DateModal, KindModal, Features, More, Table, Lists, Frame, Web, Persona, Tidy, QuickModal, Sync, SyncModal, ShareModal, parseInvite, syncApplyDiff, addUnder, ttsTile, ttsObj, ttsBanner, ttsScribe, ttsLetter, ttsImage, TTS_BASE, LUA_LETTER, LUA_SCRIBE, CHAR_ICONS, PosterModal, SellModal };
+module.exports._test = { parseData, serialize, writeBlock, ensureDefaults, MapView, fmtDate, Companion, FinishModal, DateModal, KindModal, Features, More, Table, Lists, Frame, Web, Persona, Mood, Scheme, Tidy, QuickModal, Sync, SyncModal, ShareModal, parseInvite, syncApplyDiff, addUnder, ttsTile, ttsObj, ttsBanner, ttsScribe, ttsLetter, ttsImage, TTS_BASE, LUA_LETTER, LUA_SCRIBE, CHAR_ICONS, PosterModal, SellModal };
