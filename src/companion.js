@@ -13,6 +13,7 @@ const TYPE_INFO = {
   letter: { icon: 'mail', label: 'Letter' }, clock: { icon: 'timer', label: 'Clock' }, courier: { icon: 'newspaper', label: 'Newspaper' }, market: { icon: 'coins', label: 'Information market' },
   readme: { icon: 'book-open', label: 'Guide' }, setup: { icon: 'book-open', label: 'Guide' }, tool: { icon: 'dices', label: 'Tool' },
   secrets: { icon: 'lock', label: 'Spoilers' }, secret: { icon: 'lock', label: 'Secret' }, 'pc-private': { icon: 'drama', label: 'Private character notes' },
+  'dm-briefings': { icon: 'inbox', label: 'From the players, for you' }, 'dm-briefing': { icon: 'send', label: 'Only for the DM' },
   'pc-story': { icon: 'scroll-text', label: 'Backstory' }, reputation: { icon: 'scale', label: 'Standing' }, moodboard: { icon: 'image', label: 'Moodboard' },
   'party-note': { icon: 'users', label: 'Private note' }, 'npc-private': { icon: 'user', label: 'Private contact' }, note: { icon: 'scroll-text', label: 'Note' }, nations: { icon: 'flag', label: 'Five Banners Burning' }, 'dm-screen': { icon: 'shield', label: 'Rules at a glance' },
 };
@@ -113,7 +114,7 @@ class Companion {
       if (f.path.startsWith(shared + '/') || this.isTemplate(f) || /Setup\//.test(f.path)) continue;
       const fm = this.fm(f); if (!fm || fm.type !== 'home' || !/^Home \(/.test(f.basename)) continue;
       const rel = base ? f.path.slice(base.length + 1) : f.path;
-      const top = rel.split('/')[0]; if (rel.split('/').length < 2) continue;
+      const top = rel.split('/')[0]; if (rel.split('/').length < 2 || top === 'Players') continue;
       return this.join(base, top);
     }
     return null;
