@@ -815,6 +815,17 @@ class Companion {
     new Notice(`Your private area "${name}" is ready.${this.s.shareDm ? ' Only you and the DM can see it.' : ' Only you can see it.'}`, 8000);
     this.open(this.join(root, `Home (${name}).md`));
   }
+  // the welcome note of the starter pack goes to the trash once everything is set up; a note with own text in it stays
+  async dropWelcome() {
+    const V = this.app.vault, get = () => V.getAbstractFileByPath('START HIER.md'); if (!(get() instanceof TFile)) return;
+    const done = () => { const r = this.privateRoot(), y = this.plugin.sync; return this.sharedRoot() !== null && r !== null && !!V.getAbstractFileByPath(r) && !!y && y.status === 'live'; };
+    for (let i = 0; i < 720 && !(done() && !document.querySelector('.modal')); i++) { await new Promise((r) => setTimeout(r, 5000)); if (this.plugin._gone) return; }
+    const f = get(); if (!done() || !(f instanceof TFile)) return;
+    const t = (await V.read(f)).trim(); if (!t.startsWith('# Willkommen bei der Gruppe') || !/\nFertig\. [^\n]*$/.test(t) || t.length > 1600) return;
+    const home = this.files().find((x) => x.path.startsWith(this.privateRoot() + '/') && (this.fm(x) || {}).type === 'home');
+    for (const l of this.app.workspace.getLeavesOfType('markdown')) if (l.view.file === f && home) await l.openFile(home);
+    await V.trash(f, true); new Notice('Setup is done. The note "START HIER" is in the trash now.', 8000);
+  }
 
   // ---------- wiring ----------
   install() {
@@ -842,6 +853,7 @@ class Companion {
       setTimeout(async () => {
         await this.settle(25000);
         try { await this.ensurePrivateArea(); } catch (e) { console.error(e); }
+        this.dropWelcome().catch(console.error);
         if (this.plugin.sync && this.plugin.sync.on) this.plugin.sync.deskWork();
         for (const f of this.files()) await this.autoFlag(f).catch(() => {});
         this.syncRelations().catch(console.error);

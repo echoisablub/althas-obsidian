@@ -1,5 +1,8 @@
 # What is new
 
+## 1.15.6
+- The welcome note START HIER goes to the trash by itself once your setup is done.
+
 ## 1.15.5
 - Home pages no longer show raw code after a restart.
 
