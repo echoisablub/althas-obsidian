@@ -7,7 +7,7 @@ import { Room, handle, roomOf } from './room.js';
 
 const DATA = process.env.DATA || 'althas.sqlite', rooms = new Map();
 function open(id) { // '' = the party, otherwise a private room with its own file
-  if (!rooms.has(id)) { const sql = new DatabaseSync(id ? DATA.replace(/(\.[^./]*)?$/, '-' + id + '$1') : DATA), cache = new Map(); sql.exec('PRAGMA journal_mode = WAL'); rooms.set(id, { all: new Set(), room: new Room({ run: (q, ...a) => { if (!cache.has(q)) cache.set(q, sql.prepare(q)); return cache.get(q).all(...a); } }) }); }
+  if (!rooms.has(id)) { const sql = new DatabaseSync(id ? DATA.replace(/(\.[^./]*)?$/, '-' + id + '$1') : DATA), cache = new Map(); sql.exec('PRAGMA journal_mode = WAL'); rooms.set(id, { all: new Set(), room: new Room({ run: (q, ...a) => { if (!cache.has(q)) cache.set(q, sql.prepare(q)); return cache.get(q).all(...a); }, size: () => { const v = (p) => Number(Object.values(sql.prepare('PRAGMA ' + p).get())[0]); return (v('page_count') - v('freelist_count')) * v('page_size'); } }) }); }
   return rooms.get(id);
 }
 const known = (id) => id === '' || rooms.has(id) || existsSync(DATA.replace(/(\.[^./]*)?$/, '-' + id + '$1'));
@@ -15,7 +15,7 @@ const server = http.createServer(async (q, r) => {
   try {
     const parts = []; let n = 0; for await (const c of q) { n += c.length; if (n > 2e6) { r.writeHead(413); r.end(); return; } parts.push(c); }
     const id = roomOf(q.url); if (id === null || !known(id)) { r.writeHead(404); r.end(); return; }
-    const res = await handle(open(id).room, new Request('http://x' + q.url, { method: q.method, headers: q.headers, body: ['GET', 'HEAD', 'OPTIONS'].includes(q.method) ? undefined : Buffer.concat(parts) }));
+    const res = await handle(open(id).room, new Request('http://x' + q.url, { method: q.method, headers: q.headers, body: ['GET', 'HEAD', 'OPTIONS'].includes(q.method) ? undefined : Buffer.concat(parts) }), (x) => (known(x) ? open(x).room.db.size() : 0)); if (q.method === 'DELETE' && res.status === 200) for (const w of open(id).all) w.close(4401, 'given back');
     r.writeHead(res.status, Object.fromEntries(res.headers)); r.end(Buffer.from(await res.arrayBuffer()));
   } catch (e) { console.error(e); r.writeHead(500); r.end(); }
 });

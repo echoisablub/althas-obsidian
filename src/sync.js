@@ -12,9 +12,10 @@ const syncState = (d) => Yjs.encodeStateAsUpdate(d);
 const syncWait = (ms) => new Promise((r) => setTimeout(r, ms));
 const syncPack = (head, body) => { const h = new TextEncoder().encode(JSON.stringify(head)), b = body || new Uint8Array(0), o = new Uint8Array(4 + h.length + b.length); new DataView(o.buffer).setUint32(0, h.length); o.set(h, 4); o.set(b, 4 + h.length); return o; };
 const syncUnpack = (buf) => { const u = new Uint8Array(buf), n = new DataView(buf).getUint32(0); return { h: JSON.parse(new TextDecoder().decode(u.subarray(4, 4 + n))), body: u.slice(4 + n) }; };
-// "https://host#key"
+// "https://host#key", and "https://host#key~me" for another computer of the same person
 function parseInvite(s) {
-  const m = /(https?:\/\/[^\s#]+?)\/?#([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/.exec(String(s || '')); return m ? { host: m[1], secret: m[2] } : null;
+  const m = /(https?:\/\/[^\s#]+?)\/?#([A-Za-z0-9_-]{43})(?:~([A-Za-z0-9_-]+))?(?![A-Za-z0-9_~-])/.exec(String(s || '')); if (!m) return null; const o = { host: m[1], secret: m[2] };
+  if (m[3]) { try { const [k, n, f] = JSON.parse(new TextDecoder().decode(syncUnb64(m[3]))); if (!/^[A-Za-z0-9_-]{43}$/.test(k) || !n) return null; o.dev = { k, n: String(n), f: safeName(f || n) }; } catch (e) { return null; } } return o;
 }
 // Turns the text into `next` with the smallest possible edits
 function syncApplyDiff(doc, next, origin) {
@@ -148,7 +149,7 @@ class Sync {
     else if (h.t === 'ready') {
       this.ready = true; this.tries = 0; this.inflight = new Map(); const c = this.config(); if (c && c.claim) { delete c.claim; this.setConfig(c); }
       this.say('busy'); await this.job(() => this.reconcile(true)); for (const r of this.recs.values()) if (r.dirty) this.push(r, syncState(r.doc));
-      await this.out; if (this.ready) this.say('live'); this.sendHere(true); this.later('backup', 5000, () => this.backup()); if (this.boss) this.boss.announce(this); else this.later('desk', 300, () => this.deskWork().catch((e) => console.error('Althas sync', e)));
+      await this.out; if (this.ready) this.say('live'); this.sendHere(true); this.later('backup', 5000, () => this.backup()); this.later('tidy', 90000, () => this.tidyUp().catch((x) => console.warn('Althas sync', x))); if (this.boss) this.boss.announce(this); else this.later('desk', 300, () => this.deskWork().catch((e) => console.error('Althas sync', e)));
     } else if (h.t === 'here') { const p = JSON.parse(new TextDecoder().decode(await this.crypto.open(body, 'here'))), fresh = !this.people.has(p.id); if (p.bye) this.people.delete(p.id); else this.people.set(p.id, { ...p, at: Date.now() }); if (fresh && !p.bye) this.sendHere(true); this.showCursors(); this.watchers.forEach((w) => w()); }
     else if (h.t === 'error') console.error('Althas sync: storage says', h.text);
   }
@@ -159,6 +160,18 @@ class Sync {
   }
   snapshot(r) { r.n = 0; const upto = this.seq, u = syncState(r.doc), ws = this.ws; this.out = this.out.then(async () => { const d = await this.crypto.seal(u, r.id); if (this.ws === ws && ws && ws.readyState === 1) ws.send(syncPack({ t: 'snap', doc: r.id, upto }, d)); }).catch(console.error); }
   async web(path, method, body) { const r = await obsidian.requestUrl({ url: this.host + this.at(path), method: method || 'GET', body, contentType: body ? 'application/octet-stream' : undefined, headers: { Authorization: 'Bearer ' + this.crypto.token }, throw: false }); if (r.status !== 200) throw new Error('Storage answered ' + r.status); return r; }
+
+  // ---------- how full the storage is ----------
+  async usage() {
+    if (!this.ready) throw new Error('Not connected right now.'); const ids = [...this.desk.keys()].filter((k) => /^(room|own):/.test(k)).map((k) => k.split(':')[1]), r = await obsidian.requestUrl({ url: this.host + '/usage?ids=' + ids.join(','), headers: { Authorization: 'Bearer ' + this.crypto.token }, throw: false }); if (r.status === 404) throw new Error('The storage is an older version and cannot tell yet.'); if (r.status !== 200) throw new Error('The storage did not answer.');
+    const u = r.json, priv = u.rooms.reduce((a, x) => a + x.size, 0); return { total: u.size + priv, party: u.size, priv, rooms: u.rooms.length, notes: u.notes.b, files: u.files.b, pictures: u.files.n, biggest: Math.max(u.size, ...u.rooms.map((x) => x.size)) };
+  }
+  // once a day: pictures that were replaced or deleted everywhere
+  async tidyUp() {
+    if (!this.ready || this.theirs) return; const k = 'althas-tidy-' + (this.boss ? this.own0.id : 'party'), day = new Date().toISOString().slice(0, 10); if (this.app.loadLocalStorage(k) === day) return;
+    const use = new Set(); for (const v of this.files.values()) if (!v.get('d') && v.get('h')) use.add(await this.crypto.name(v.get('h'))); let have; try { have = (await this.web('/files')).json; } catch (e) { return; } if (!this.ready || this.status !== 'live') return;
+    await this.web('/files', 'POST', new TextEncoder().encode(JSON.stringify(have.filter((n) => !use.has(n)))).buffer); this.app.saveLocalStorage(k, day);
+  }
 
   // ---------- the vault ----------
   async scanLocal() { // what changed on this computer while Obsidian was closed
@@ -364,16 +377,50 @@ class Sync {
   async shareMine() { // a player lets the DM in
     const d = this.dm(), folder = this.c.privateRoot(); if (!d) throw new Error('The DM has not joined yet.'); if (!folder) throw new Error('You have no private folder yet.');
     if ((await this.check(this.host)).althas < 2) throw new Error('The storage is still the old version. Update it first (Cloudflare does that by itself after a few minutes).');
-    const c = this.config(), old = this.myRoom(); if (old) await this.unshare(); const c2 = this.config(); c2.asked = true;
-    const x = { id: syncHex(crypto.getRandomValues(new Uint8Array(12))), secret: syncB64(crypto.getRandomValues(new Uint8Array(32))), folder, mine: true, claim: true, to: d.pub }; c2.rooms = (c2.rooms || []).concat(x); await this.setConfig(c2); this.openRoom(x);
+    const old = this.myRoom(); if (old && !old.to) { const c = this.config(), g = this.guests.get(old.id); c.asked = true; c.rooms.find((y) => y.id === old.id).to = d.pub; await this.setConfig(c); if (g) { g.own0.to = d.pub; await this.announce(g); } else this.openRoom({ ...old, to: d.pub }); return; } // my computers already use it, now the DM gets the key too
+    if (old) await this.closeMine(); const c = this.config(); c.asked = true; await this.setConfig(c); await this.newRoom(folder, d.pub);
   }
-  async announce(g) { const x = g.own0; if (!x.mine || !this.desk || this.desk.has('room:' + x.id)) return; this.tell('room:' + x.id, { n: x.folder.split('/').pop(), to: x.to, k: await this.sealFor(x.to, x.secret) }); this.watchers.forEach((w) => w()); }
-  async unshare() { const x = this.myRoom(); if (!x) return; const g = this.guests.get(x.id); this.guests.delete(x.id); if (g) await g.stop(); const c = this.config(); c.rooms = c.rooms.filter((y) => y.id !== x.id); await this.setConfig(c); this.tell('room:' + x.id, null); this.watchers.forEach((w) => w()); }
+  async newRoom(folder, to) { const c = this.config(), x = { id: syncHex(crypto.getRandomValues(new Uint8Array(12))), secret: syncB64(crypto.getRandomValues(new Uint8Array(32))), folder, mine: true, claim: true, to: to || '' }; c.rooms = (c.rooms || []).concat(x); await this.setConfig(c); return this.openRoom(x); }
+  async announce(g) {
+    const x = g.own0; if (!x.mine || !this.desk || !this.ready || !g.ready) return; await this.pullMe(); if (this.guests.get(x.id) !== g) return;
+    if (!x.to && !this.desk.has('own:' + x.id)) this.tell('own:' + x.id, 1); if (x.to && this.desk.has('own:' + x.id)) this.tell('own:' + x.id, null);
+    if (x.to && !this.desk.has('room:' + x.id)) this.tell('room:' + x.id, { n: x.folder.split('/').pop(), to: x.to, k: await this.sealFor(x.to, x.secret) }); await this.tellMe(); this.watchers.forEach((w) => w());
+  }
+  async closeMine() { const x = this.myRoom(); if (!x) return; const g = this.guests.get(x.id); this.guests.delete(x.id); if (g) { await g.stop(); await g.web('/room', 'DELETE').catch(() => {}); } const c = this.config(); c.rooms = c.rooms.filter((y) => y.id !== x.id); await this.setConfig(c); this.tell('room:' + x.id, null); this.tell('own:' + x.id, null); }
+  async unshare() { const x = this.myRoom(); if (!x) return; await this.closeMine(); if ((this.config() || {}).dev) await this.newRoom(x.folder, ''); this.watchers.forEach((w) => w()); } // the DM knows the old key, so my own computers move to a new one
+
+  // ---------- the same person on several computers ----------
+  // Only my computers know the key `dev.k`. With it they read one entry in the party's room that says where my private folder is right now.
+  async devKey() { const k = this.config().dev.k; if (!this._dev || this._dev.k !== k) this._dev = { k, c: await SyncCrypto.make(k) }; return this._dev.c; }
+  async devName() { return 'me:' + (await (await this.devKey()).name('me')).slice(0, 24); }
+  plainMe() { const c = this.config(), x = this.myRoom(); return JSON.stringify({ r: x ? { id: x.id, secret: x.secret, to: x.to || '' } : null, dm: c.dm || null }); }
+  async tellMe() {
+    const c = this.config(); if (!c || !c.dev || !this.ready || !this.desk || !this.myRoom()) return; const t = this.plainMe(); if (t === c.dev.last) return; const k = await this.devName(), v = syncB64(await (await this.devKey()).seal(new TextEncoder().encode(t), 'me'));
+    const d = this.config(); d.dev.last = t; d.dev.seen = v; await this.setConfig(d); this.tell(k, v);
+  }
+  async pullMe() { this.pulling = (this.pulling || Promise.resolve()).then(() => this.pullNow()).catch((e) => console.warn('Althas sync', e)); return this.pulling; }
+  async pullNow() {
+    let c = this.config(); if (!c || !c.dev || !this.desk) return; const v = this.desk.get(await this.devName()); if (!v || v === c.dev.seen) return; const t = new TextDecoder().decode(await (await this.devKey()).open(syncUnb64(v), 'me')), o = JSON.parse(t), cur = this.myRoom();
+    if (o.r && cur && cur.id !== o.r.id) await this.closeMine(); c = this.config(); if (o.dm) c.dm = o.dm; c.dev.seen = v; c.dev.last = t; let x = null; c.rooms = c.rooms || [];
+    if (o.r && cur && cur.id === o.r.id) { c.rooms.find((y) => y.id === o.r.id).to = o.r.to; const g = this.guests.get(o.r.id); if (g) g.own0.to = o.r.to; } else if (o.r) { x = { ...o.r, folder: this.c.privateRoot() || (cur && cur.folder) || c.dev.f, mine: true }; c.rooms.push(x); }
+    await this.setConfig(c); if (x) { if (!this.app.vault.getAbstractFileByPath(x.folder)) await this.app.vault.createFolder(x.folder).catch(() => {}); this.openRoom(x); }
+  }
+  async deviceCode() {
+    const folder = this.c.privateRoot(); if (folder === null) throw new Error('Your private folder is not there yet.'); if (!this.ready) throw new Error('For this you have to be connected.'); if ((await this.check(this.host)).althas < 2) throw new Error('The storage is still the old version. Update it first.');
+    let c = this.config(); if (!c.dev) { c.dev = { k: syncB64(crypto.getRandomValues(new Uint8Array(32))) }; await this.setConfig(c); } if (!this.myRoom()) await this.newRoom(folder, '');
+    for (let i = 0; ; i++) { const x = this.myRoom(), g = x && this.guests.get(x.id); if (g && g.status === 'live') { await this.announce(g); break; } if (i > 240) throw new Error('Your private folder is still being uploaded. Try again in a moment.'); await syncWait(250); }
+    return this.invite() + '~' + syncB64(new TextEncoder().encode(JSON.stringify([this.config().dev.k, this.plugin.settings.userName || folder.split('/').pop(), folder.split('/').pop()])));
+  }
+  // this computer becomes another one of mine
+  async adopt(dev, folder) {
+    const s = this.plugin.settings, root = (folder || this.c.sharedRoot() || 'Shared').split('/').slice(0, -1).join('/'), now = this.c.privateRoot(), mine = now !== null && now.split('/').pop().toLowerCase() === dev.f.toLowerCase() ? now : this.c.join(root, dev.f); if (!this.app.vault.getAbstractFileByPath(mine)) await this.app.vault.createFolder(mine).catch(() => {}); s.userName = dev.n; s.privateFolder = mine; await this.plugin.saveSettings();
+  }
+  names() { const me = this.plugin.settings.userName; return [...new Set([...this.people.values()].map((p) => (p.name === me ? 'your other computer' : p.name)))]; }
   get players() { return [...this.guests.values()].filter((g) => g.theirs && g.root); }
   hides(path) { return this.players.some((g) => path.startsWith(g.root + '/')); } // a player's notes never count as the DM's own
   deskWork() { this.desking = (this.desking || Promise.resolve()).then(() => this.deskNow()).catch((e) => console.error('Althas sync', e)); return this.desking; }
   async deskNow() {
-    if (!this.on || !this.ready) return; if (this.isDm() && !this.dm()) await this.beDm();
+    if (!this.on || !this.ready) return; await this.pullMe(); if (this.isDm() && !this.dm()) await this.beDm();
     if (this.meDm()) {
       const have = (this.config().rooms || []).slice(), pub = this.config().dm.pub; let base = this.c.campaignRoot ? this.c.campaignRoot() || '' : '';
       for (const [k, v] of this.desk.entries()) {
@@ -385,10 +432,11 @@ class Sync {
       }
       const c = this.config(); if (!c) return; c.rooms = have.map((x) => (c.rooms || []).find((y) => y.id === x.id) || x); await this.setConfig(c); for (const x of c.rooms) this.openRoom(x);
     }
+    for (const g of [...this.guests.values()]) if (g.own0.mine && g.ready) await this.announce(g); await this.tellMe();
     this.watchers.forEach((w) => w()); this.offer();
   }
   offer() { // asked once, when there is a DM and a private folder
-    const c = this.config(), d = this.dm(); if (!c || c.asked || !d || this.isDm() || this.meDm() || this.asking || this.myRoom() || this.c.privateRoot() === null || !this.c.settled()) return;
+    const c = this.config(), d = this.dm(); if (!c || c.asked || !d || this.isDm() || this.meDm() || this.asking || (this.myRoom() || {}).to || this.c.privateRoot() === null || !this.c.settled()) return;
     const wish = this.plugin.settings.shareDm; // answered when the private area was made
     if (wish === false) { c.asked = true; this.setConfig(c); return; }
     if (wish === true) { this.asking = true; this.shareMine().then(() => new Notice('The DM can see your private area now, the other players cannot. To change it, click the cloud at the bottom right.', 10000)).catch((e) => { console.warn('Althas sync', e); this.later('desk', 60000, () => this.deskWork()); }).then(() => { this.asking = false; }); return; }
@@ -419,14 +467,16 @@ class Sync {
     p.addCommand({ id: 'sync', name: 'Sync with the party …', callback: () => new SyncModal(this).open() });
     const bar = p.addStatusBarItem(); bar.addClass('alx-bar', 'mod-clickable'); bar.onclick = () => new SyncModal(this).open();
     const LOOK = { live: ['cloud', 'Synced'], busy: ['refresh-cw', 'Syncing'], connecting: ['refresh-cw', 'Connecting'], offline: ['cloud-off', 'Offline, your notes are kept'], stopped: ['cloud-alert', 'Sync stopped'] };
-    const draw = () => { const l = LOOK[this.status] || (this.c.sharedRoot() === null ? ['users', 'Join the party'] : null); bar.toggle(!!l); if (!l) return; bar.empty(); setIco(bar.createSpan({ cls: 'alx-ico' }), l[0]); const who = [...new Set([...this.people.values()].map((x) => x.name))]; bar.createSpan({ text: this.status === 'live' ? (who.length ? 'Synced with ' + who.join(', ') : l[1]) : l[1] + (this.status === 'busy' && this.detail ? ' ' + this.detail : '') }); bar.setAttribute('aria-label', this.detail || l[1]); };
+    const draw = () => { const l = LOOK[this.status] || (this.c.sharedRoot() === null ? ['users', 'Join the party'] : null); bar.toggle(!!l); if (!l) return; bar.empty(); setIco(bar.createSpan({ cls: 'alx-ico' }), l[0]); const who = this.names(); bar.createSpan({ text: this.status === 'live' ? (who.length ? 'Synced with ' + who.join(', ') : l[1]) : l[1] + (this.status === 'busy' && this.detail ? ' ' + this.detail : '') }); bar.setAttribute('aria-label', this.detail || l[1]); };
     this.watchers.add(draw); this.app.workspace.onLayoutReady(() => { draw(); });
     this.app.workspace.onLayoutReady(() => setTimeout(async () => { if (!this.config()) { const c = await this.remember(); if (c) this.app.saveLocalStorage('althas-sync', c); } this.start(); }, 300));
   }
   invite() { const c = this.config(); return c ? c.host + '#' + c.secret : ''; }
   async check(host) { const r = await obsidian.requestUrl({ url: host + '/status', throw: false }); let j = null; try { j = r.json; } catch (e) { /* not ours */ } if (!j || !j.althas) throw new Error('No Althas storage answers at this address.'); return j; }
   async create(address, folder) { const host = address.trim().replace(/^(?!https?:)/, 'https://').replace(/[/#].*$/, (m) => (m.startsWith('//') ? m : '')).replace(/\/+$/, ''); const s = await this.check(host); if (s.taken) throw new Error('This storage already belongs to a party. Paste the invite instead.'); await this.stop(); await this.setConfig({ host, secret: syncB64(crypto.getRandomValues(new Uint8Array(32))), claim: true, folder: folder || undefined }); await this.start(); }
-  async join(text, folder) { const i = parseInvite(text); if (!i) throw new Error('This is not a complete invite. Copy the whole line.'); await this.check(i.host); await this.stop(); await this.setConfig({ ...i, folder: folder || undefined }); await this.start(); }
+  async join(text, folder) { const i = parseInvite(text); if (!i) throw new Error('This is not a complete invite. Copy the whole line.'); await this.check(i.host); await this.stop(); if (i.dev) await this.adopt(i.dev, folder); await this.setConfig({ host: i.host, secret: i.secret, folder: folder || undefined, ...(i.dev ? { asked: true, dev: { k: i.dev.k, f: i.dev.f } } : {}) }); await this.start(); }
+  // a computer that joined on its own before
+  async merge2(text) { const i = parseInvite(text); if (!i || !i.dev) throw new Error('This is not a complete device code. Copy the whole line on your other computer.'); const c = this.config(); if (i.secret !== c.secret) throw new Error('This code belongs to another party.'); if (c.dev && c.dev.k === i.dev.k) throw new Error('This computer already belongs to you.'); await this.adopt(i.dev, c.folder); c.asked = true; c.dev = { k: i.dev.k, f: i.dev.f }; await this.setConfig(c); await this.deskWork(); }
   async leave() { await this.stop(); await this.setConfig(null); }
 }
 
@@ -439,17 +489,23 @@ class SyncModal extends Modal {
     if (!on) {
       c.createEl('p', { text: 'Only the shared folder is synced, live and encrypted. Your private folder stays on this computer, unless you share it with the DM.' }); let v = this.given;
       const err = createDiv({ cls: 'alx-err' }), run = (b, f) => async () => { err.setText(''); b.setDisabled(true); try { await f(); } catch (e) { err.setText(e.message || String(e)); } b.setDisabled(false); };
-      new Setting(c).setName('Join').setDesc('Paste the invite you got.').addText((t) => { t.setPlaceholder('https://…#…').setValue(v).onChange((x) => { v = x; }); }).addButton((b) => b.setButtonText('Join').setCta().onClick(run(b, () => s.join(v))));
+      new Setting(c).setName('Join').setDesc('Paste the invite you got, or the device code from your other computer.').addText((t) => { t.setPlaceholder('https://…#…').setValue(v).onChange((x) => { v = x; }); }).addButton((b) => b.setButtonText('Join').setCta().onClick(run(b, () => s.join(v))));
       let a = ''; const d = c.createEl('details'); d.createEl('summary', { text: 'I am setting it up for the party' }); new Setting(d).setName('Address of the storage').setDesc('For example althas-sync.name.workers.dev').addText((t) => t.onChange((x) => { a = x; })).addButton((b) => b.setButtonText('Start').onClick(run(b, () => s.create(a)))); c.append(err); return;
     }
-    const names = [...new Set([...s.people.values()].map((p) => p.name))]; const T = { live: 'Everything is synced', busy: 'Syncing', connecting: 'Connecting', offline: 'Offline. Your notes are kept and sent later', stopped: 'Sync stopped', off: 'Off' };
+    const names = s.names(); const T = { live: 'Everything is synced', busy: 'Syncing', connecting: 'Connecting', offline: 'Offline. Your notes are kept and sent later', stopped: 'Sync stopped', off: 'Off' };
     c.createEl('p', { cls: 'alx-state is-' + s.status, text: T[s.status] + (s.status === 'busy' && s.detail ? ': ' + s.detail : '') }); if (s.status === 'stopped') c.createEl('p', { cls: 'alx-err', text: s.detail }); c.createEl('p', { cls: 'alx-soft', text: names.length ? 'Here right now: ' + names.join(', ') : 'Nobody else is here right now.' });
     if (s.big.length) c.createEl('p', { cls: 'alx-soft', text: 'Too big to sync (over 25 MB): ' + s.big.map((x) => x.split('/').pop()).join(', ') });
-    new Setting(c).setName('Invite').setDesc('Send it only to your party. Whoever has it can read and change the shared folder.').addButton((b) => b.setButtonText('Copy invite').setCta().onClick(async () => { await navigator.clipboard.writeText(s.invite()); new Notice('Invite copied.'); }));
+    new Setting(c).setName('Invite').setDesc('Send it only to your party. Whoever has it can read and change the shared folder.').addButton((b) => b.setButtonText('Copy invite').setCta().onClick(async () => { await (window.activeWindow || window).navigator.clipboard.writeText(s.invite()); new Notice('Invite copied.'); }));
     if (s.status === 'stopped') new Setting(c).setName('Try again').addButton((b) => b.setButtonText('Connect').onClick(async () => { await s.stop(); await s.start(); }));
-    this.privatePart(c);
+    this.privatePart(c); this.devicePart(c);
     new Setting(c).setName('Safety copies').setDesc('The last 7 days and everything that was replaced or deleted, only on this computer: ' + s.safe);
     new Setting(c).setName('Stop syncing here').setDesc('Your files stay where they are.').addButton((b) => b.setButtonText('Stop').onClick(async () => { await s.leave(); this.sig = ''; this.draw(); }));
+  }
+  devicePart(c) {
+    const s = this.s; if (s.c.privateRoot() === null) return; const have = !!s.config().dev, set = new Setting(c).setName('My other computer').setDesc('To be yourself on a laptop and a PC, with the same private folder. Paste this code there instead of the invite. It opens your private folder, so keep it to yourself.'); const err = createDiv({ cls: 'alx-err' });
+    set.addButton((b) => b.setButtonText('Copy device code').onClick(async () => { err.setText(''); b.setDisabled(true); b.setButtonText('One moment …'); try { const t = await s.deviceCode(); await (window.activeWindow || window).navigator.clipboard.writeText(t); new Notice('Device code copied. Only for your own computers.', 8000); } catch (e) { err.setText(e.message || String(e)); if (!err.isConnected) new Notice(e.message || String(e), 8000); } b.setDisabled(false); b.setButtonText('Copy device code'); }));
+    if (!have) { let v = ''; const d = c.createEl('details'); d.createEl('summary', { text: 'I have a device code from my other computer' }); new Setting(d).setName('Device code').setDesc('The notes of the other computer win. What is only here is added, replaced notes are kept in the safety copies.').addText((t) => t.onChange((x) => { v = x; })).addButton((b) => b.setButtonText('Connect').onClick(async () => { err.setText(''); try { await s.merge2(v); new Notice('This computer is yours now, too.'); this.sig = ''; this.draw(); } catch (e) { err.setText(e.message || String(e)); } })); }
+    c.append(err);
   }
   privatePart(c) {
     const s = this.s, d = s.dm(), mine = s.myRoom(), again = () => { this.sig = ''; this.draw(); }, go = (b, f) => async () => { b.setDisabled(true); try { await f(); } catch (e) { new Notice(e.message || String(e), 8000); } again(); };
@@ -460,7 +516,7 @@ class SyncModal extends Modal {
     const btn = (t, cta, f) => { const b = ctl.createEl('button', { text: t, cls: cta ? 'mod-cta' : '' }); b.onclick = go({ setDisabled: (x) => { b.disabled = x; } }, f); };
     if (!d) desc.setText(root + ' stays on this computer. You can share it with the DM as soon as the DM has joined.');
     else if (mine && mine.to === d.pub) { const g = s.guests.get(mine.id); desc.setText(mine.folder + ' is shared with the DM, nobody else sees it.' + (g && g.status === 'stopped' ? ' ' + g.detail : '')); num(info); btn('Take back', false, () => s.unshare()); }
-    else { desc.setText(mine ? 'There is a new DM. Share ' + root + ' again?' : root + ' stays on this computer. The DM can read and write there if you share it.'); num(info); btn('Share with the DM', true, () => s.shareMine()); }
+    else { desc.setText(mine && mine.to ? 'There is a new DM. Share ' + root + ' again?' : root + ' stays on this computer. The DM can read and write there if you share it.'); num(info); btn('Share with the DM', true, () => s.shareMine()); }
   }
 }
 

@@ -1,0 +1,20 @@
+# What is new
+
+## 1.15.0
+- Be yourself on several computers: the sync window has a device code for your laptop and your PC, with the same private folder.
+- New settings page: updates, storage, next session, help.
+- The settings show how full the free storage is. Pictures nobody uses any more are cleaned up.
+
+## 1.14.0
+- Forms instead of properties for sessions, loot, people, places, quests and events.
+- Quotes as cards, own achievements with a button.
+- Next session with time and place, as a Google invitation or a calendar to subscribe to.
+
+## 1.13.2
+- The map stays still when you mark something, and it comes back after fullscreen.
+
+## 1.13.0
+- A page for the DM with every player's briefing.
+
+## 1.12.0
+- Colour schemes, moodboard with mixtape.

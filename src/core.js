@@ -1463,7 +1463,14 @@ class AlthasMapPlugin extends Plugin {
     const get = async (f) => (await obsidian.requestUrl({ url: BASE + f + '?t=' + Date.now(), throw: true }));
     const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) > (y[i] || 0)) return true; if ((x[i] || 0) < (y[i] || 0)) return false; } return false; };
     let remote;
-    try { remote = (await get('manifest.json')).json; } catch (e) { if (manual) new Notice('Update check failed – are you online?'); return; }
+    try { remote = (await get('manifest.json')).json; } catch (e) { if (manual === 'ask') throw new Error('No answer from GitHub. Are you online?'); if (manual) new Notice('Update check failed – are you online?'); return; }
+    const install = async () => {
+      const files = {}; for (const f of ['main.js', 'styles.css', 'manifest.json']) files[f] = (await get(f)).text;
+      if (!files['main.js'] || !files['main.js'].includes('AlthasMapPlugin') || JSON.parse(files['manifest.json']).id !== this.manifest.id) throw new Error('The download looks broken.');
+      const dir = this.manifest.dir || (this.app.vault.configDir + '/plugins/' + this.manifest.id); for (const [f, text] of Object.entries(files)) await this.app.vault.adapter.write(dir + '/' + f, text);
+      new Notice(`Althas ${remote.version} is installed and starts now.`, 5000); setTimeout(async () => { const id = this.manifest.id, P = this.app.plugins; await P.disablePlugin(id); if (P.loadManifests) await P.loadManifests(); await P.enablePlugin(id); }, 800);
+    };
+    if (manual === 'ask') return remote && newer(remote.version, this.manifest.version) ? { version: remote.version, install } : null;
     if (!remote || !newer(remote.version, this.manifest.version)) { if (manual) new Notice('Althas is up to date (' + this.manifest.version + ')'); return; }
     if (!manual && this._offered === remote.version) return;
     this._offered = remote.version;
@@ -1476,14 +1483,7 @@ class AlthasMapPlugin extends Plugin {
     no.onclick = (e) => { e.stopPropagation(); n.hide(); };
     yes.onclick = async (e) => {
       e.stopPropagation(); yes.disabled = true; yes.textContent = 'Installing …';
-      try {
-        const files = {};
-        for (const f of ['main.js', 'styles.css', 'manifest.json']) files[f] = (await get(f)).text;
-        if (!files['main.js'] || !files['main.js'].includes('AlthasMapPlugin')) throw new Error('download looks broken');
-        const dir = this.manifest.dir || ('.obsidian/plugins/' + this.manifest.id);
-        for (const [f, text] of Object.entries(files)) await this.app.vault.adapter.write(dir + '/' + f, text);
-        n.hide(); new Notice(`Althas ${remote.version} installed – reloading …`, 5000);
-        setTimeout(async () => { const id = this.manifest.id; await this.app.plugins.disablePlugin(id); await this.app.plugins.enablePlugin(id); }, 1200);
+      try { await install(); n.hide();
       } catch (err) { console.error(err); yes.textContent = 'Failed – try again'; yes.disabled = false; }
     };
   }
@@ -1534,30 +1534,4 @@ class AlthasMapPlugin extends Plugin {
     }
   }
   async saveSettings() { await this.saveData(this.settings); }
-}
-class AlthasMapSettingTab extends PluginSettingTab {
-  constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
-  display() {
-    const c = this.containerEl; c.empty();
-    new Setting(c).setName('Your name').setDesc('Saved on everything you put on the map, so the others see who placed it.')
-      .addText((t) => t.setPlaceholder('e.g. Pulke').setValue(this.plugin.settings.userName).onChange(async (v) => { this.plugin.settings.userName = v.trim(); await this.plugin.saveSettings(); }));
-    new Setting(c).setName('Show labels').addToggle((t) => t.setValue(this.plugin.settings.showLabels !== false).onChange(async (v) => { this.plugin.settings.showLabels = v; await this.plugin.saveSettings(); }));
-    if (this.plugin.sync) new Setting(c).setName('Sync with the party').setDesc('Shares the shared folder live. Free, encrypted, no account needed.').addButton((b) => b.setButtonText('Open').setCta().onClick(() => new SyncModal(this.plugin.sync).open()));
-    c.createEl('h3', { text: 'Automation' });
-    const tog = (key, name, desc) => new Setting(c).setName(name).setDesc(desc).addToggle((t) => t.setValue(this.plugin.settings[key] !== false).onChange(async (v) => { this.plugin.settings[key] = v; await this.plugin.saveSettings(); if (key === 'headers') this.plugin.companion.applyHeaders(false); }));
-    tog('headers', 'Pretty note headers', 'Header with portrait, badges and links on NPC, place, nation, session, quest … notes.');
-    new Setting(containerEl).setName('My colours').setDesc('Only for you, on this computer.').addButton((b) => b.setButtonText('Choose').onClick(() => new SchemeModal(this.app, this.plugin.scheme).open()));
-    tog('readPages', 'Open finished pages for reading', 'Home pages, map, cards, tables, character sheets … open in reading view. The pencil at the top right switches to editing.');
-    tog('tidy', 'Slim sidebar', 'Shows only Home, live notes, quick note and new on the left and hides the system folders. The three dots bring everything back.');
-    tog('moods', 'Nation moods', 'Notes take the colour of their nation, with a little snow, sparks, leaves … on the picture.');
-    tog('fog', 'Fog on the map', 'Hides places nobody has been to yet. Only changes your own view.');
-    tog('autoPublishFlags', 'Put new world notes on the website', 'NPCs, places, nations, events, lore, quests and items in Shared get dg-publish automatically – unless they have secret: true. Sessions and anything in Secrets / your private folder never.');
-    tog('autoPublish', 'Publish the website by itself', 'Every 20 min (and after finishing a session) if something marked for the website changed. Only on the device where Digital Garden is set up.');
-    tog('askNewNotes', 'Ask what a new note is', 'When you click a link to a note that does not exist yet, choose person / place / quest … and it lands in the right folder with everything filled in.');
-    tog('autoProps', 'Fill properties by themselves', 'Sessions get who/where/quests from their links; people get first/last seen; places get visited.');
-    tog('autoRelations', 'Add new people to the relations canvas', 'New NPCs appear next to their faction on Relations.canvas.');
-    tog('autoPrivate', 'Create my private area', 'If you have no private folder yet, it is made from the Private Starter with your name.');
-    new Setting(c).setName('Private folder').setDesc('Found automatically – only set it if the wrong folder is used. Now: ' + (this.plugin.companion.privateRoot() || '—'))
-      .addText((t) => t.setPlaceholder('e.g. Nysa').setValue(this.plugin.settings.privateFolder || '').onChange(async (v) => { this.plugin.settings.privateFolder = v.trim(); await this.plugin.saveSettings(); }));
-  }
 }

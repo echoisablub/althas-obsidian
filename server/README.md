@@ -26,6 +26,10 @@ It listens on port 8790 (`PORT` and `DATA` change port and file). The others mus
 
 Who types `DM` as their name becomes the DM. Every player is then asked once whether the DM may see their private folder. Each shared folder gets its own room and its own key, locked for the DM's computer, so the other players cannot open it. The DM finds it under `Players/` and in the DM cockpit, can read and write there, but not delete anything of a player.
 
+## Several computers
+
+The Sync window has a device code. Pasted on a second computer instead of the invite, that computer gets the same name and the same private folder.
+
 ## Limits
 
 Files over 25 MB are not synced. Text merges letter by letter; pictures, canvases and bases as whole files, the last change wins and the replaced version is kept in `.obsidian/althas-backup` on that computer.
