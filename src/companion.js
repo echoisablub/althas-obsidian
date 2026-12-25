@@ -94,7 +94,7 @@ class Companion {
   constructor(plugin) { this.plugin = plugin; this.app = plugin.app; }
   get s() { return this.plugin.settings; }
   fm(f) { return (f && (this.app.metadataCache.getFileCache(f) || {}).frontmatter) || null; }
-  files() { return this.app.vault.getMarkdownFiles(); }
+  files() { const y = this.plugin.sync, l = this.app.vault.getMarkdownFiles(); return y && y.players.length ? l.filter((f) => !y.hides(f.path)) : l; } // the DM's vault can hold the players' private folders
   isTemplate(f) { return /(^|\/)Templates?\//.test(f.path); }
 
   // ---------- where things live ----------
@@ -746,7 +746,7 @@ class Companion {
         if (this.sharedRoot() === null) { this._last = Date.now(); return; }
         if (!told) { told = true; new Notice('Shared is loading. Keep Obsidian open, your private area comes right after.', 12000); }
         if (Date.now() - this._last < quiet) return;
-        if (!this.starterReady() && Date.now() - t0 < 30 * 60000 && this.s.autoPrivate !== false) return;
+        if (this.privateRoot() === null && !this.starterReady() && Date.now() - t0 < 30 * 60000 && this.s.autoPrivate !== false) return;
         window.clearInterval(id); this._settling = false; this._ok = true; done();
       }, Math.min(2000, quiet / 3));
       p.registerInterval(id);
@@ -774,7 +774,7 @@ class Companion {
     await copy(starter, root);
     for (const sub of ['Live', 'Rumors', 'Favours']) await this.ensureFolder(this.join(root, sub));
     this.s.privateFolder = root; await this.plugin.saveSettings();
-    new Notice(`Your private area "${name}" is ready – only in your vault.`, 8000);
+    new Notice(`Your private area "${name}" is ready – only in your vault, unless you share it with the DM.`, 8000);
     this.open(this.join(root, `Home (${name}).md`));
   }
 
@@ -804,6 +804,7 @@ class Companion {
       setTimeout(async () => {
         await this.settle(25000);
         try { await this.ensurePrivateArea(); } catch (e) { console.error(e); }
+        if (this.plugin.sync && this.plugin.sync.on) this.plugin.sync.deskWork();
         for (const f of this.files()) await this.autoFlag(f).catch(() => {});
         this.syncRelations().catch(console.error);
         this.autoProps().catch(console.error);

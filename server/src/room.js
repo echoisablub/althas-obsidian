@@ -1,6 +1,7 @@
 // Althas Sync: one room = one party. Knows nothing about the notes: everything it stores was encrypted on the players' computers.
 // Runs on Cloudflare (worker.js) and on any computer with Node (node.js). `db` offers run(sql, ...args) -> rows.
-export const VERSION = 1;
+export const VERSION = 2; // 2: extra rooms for private folders
+export const roomOf = (url) => { const r = new URL(url, 'http://x').searchParams.get('room'); return r === null ? '' : /^[0-9a-f]{24}$/.test(r) ? r : null; };
 const MAX_MSG = 900 * 1024, MAX_PART = 1100 * 1024, MAX_PARTS = 32;
 const te = new TextEncoder(), td = new TextDecoder();
 
@@ -23,7 +24,8 @@ export class Room {
     db.run('CREATE TABLE IF NOT EXISTS files (name TEXT, part INTEGER, parts INTEGER, data BLOB NOT NULL, PRIMARY KEY (name, part))');
   }
   owner() { const r = this.db.run("SELECT v FROM kv WHERE k = 'auth'"); return r.length ? r[0].v : null; }
-  // the first key that arrives with claim = true owns the room, afterwards only that key gets in
+  // The first key that arrives with claim = true owns the room, afterwards only that key gets in.
+  // Extra rooms can only be opened by somebody of the party, worker.js and node.js check that first.
   async allowed(token, claim) {
     if (!token || token.length < 40) return false;
     const h = await sha(token), have = this.owner();

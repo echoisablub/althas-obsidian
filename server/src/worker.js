@@ -1,6 +1,6 @@
 // Althas Sync on Cloudflare (free plan): one Durable Object with its own small database.
 import { DurableObject } from 'cloudflare:workers';
-import { Room, handle } from './room.js';
+import { Room, handle, roomOf } from './room.js';
 
 export class Party extends DurableObject {
   constructor(ctx, env) {
@@ -15,6 +15,7 @@ export class Party extends DurableObject {
     if (!ok) { server.accept(); server.close(4401, 'wrong key'); return res(); }
     this.ctx.acceptWebSocket(server); return res(); // sleeps for free while nobody types
   }
+  member(token) { return this.room.allowed(token, false); }
   webSocketMessage(ws, msg) {
     if (typeof msg === 'string') return;
     const wrap = (s) => ({ send: (b) => { try { s.send(b); } catch (e) { /* gone */ } } });
@@ -23,4 +24,11 @@ export class Party extends DurableObject {
   webSocketClose(ws, code) { try { ws.close(code === 1005 || code === 1006 ? 1000 : code); } catch (e) { /* gone */ } }
 }
 
-export default { fetch(req, env) { return env.PARTY.get(env.PARTY.idFromName('party')).fetch(req); } };
+export default {
+  async fetch(req, env) {
+    const room = roomOf(req.url), party = env.PARTY.get(env.PARTY.idFromName('party')); if (room === '') return party.fetch(req); if (room === null) return new Response('Not found', { status: 404 });
+    const [, token, claim, member] = (req.headers.get('Sec-WebSocket-Protocol') || '').split(',').map((x) => x.trim());
+    if (claim === 'claim' && !(await party.member(member))) { const h = new Headers(req.headers); h.set('Sec-WebSocket-Protocol', 'althas, ' + token); req = new Request(req, { headers: h }); }
+    return env.PARTY.get(env.PARTY.idFromName('room:' + room)).fetch(req);
+  },
+};

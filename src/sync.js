@@ -50,13 +50,19 @@ class SyncStore {
 }
 
 class Sync {
-  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.status = 'off'; this.people = new Map(); this.big = []; this.loaded = new WeakMap(); this.own = new Map(); this.born = new WeakMap(); this.held = new WeakSet(); this.watchers = new Set(); }
-  config() { try { return this.app.loadLocalStorage('althas-sync') || null; } catch (e) { return null; } } // kept outside the vault, so the key never ends up in a backup or on GitHub
-  setConfig(v) { this.app.saveLocalStorage('althas-sync', v); return this.remember(v); }
+  constructor(plugin, boss, cfg) { this.boss = boss || null; this.own0 = cfg || null; this.guests = new Map(); this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.status = 'off'; this.people = new Map(); this.big = []; this.loaded = new WeakMap(); this.own = new Map(); this.born = new WeakMap(); this.held = new WeakSet(); this.watchers = new Set(); }
+  config() { if (this.boss) return this.own0; try { return this.app.loadLocalStorage('althas-sync') || null; } catch (e) { return null; } } // kept outside the vault, so the key never ends up in a backup or on GitHub
+  setConfig(v) { if (this.boss) { const c = this.boss.config(); if (c) c.rooms = (c.rooms || []).map((x) => (x.id === v.id ? v : x)); return this.boss.setConfig(c); } this.app.saveLocalStorage('althas-sync', v); return this.remember(v); }
   // Obsidian writes its local storage late, a crash right after joining would forget the invite. So it is also kept here.
   async remember(v) { try { const s = await SyncStore.open('althas-sync-' + (this.app.appId || 'vault')); if (v !== undefined) await s.save([], v || {}); const o = (await s.all()).state; s.close(); return o.secret ? o : null; } catch (e) { return null; } }
-  say(status, detail) { this.status = status; this.detail = detail || ''; this.watchers.forEach((w) => w()); }
+  all() { return [this, ...this.guests.values()]; }
+  get theirs() { return !!this.boss && !this.own0.mine; } // a player's private folder in the DM's vault
+  at(path) { const id = this.boss && this.own0.id; return id ? path + (path.includes('?') ? '&' : '?') + 'room=' + id : path; }
+  say(status, detail) { this.status = status; this.detail = detail || ''; (this.boss || this).watchers.forEach((w) => w()); }
   inside(p) { return p.startsWith(this.root + '/') && !/(^|\/)(_to_delete|\.[^/]*)(\/|$)/.test(p.slice(this.root.length + 1)); }
+  // A private folder has another name in the DM's vault, so its paths travel as "~/...".
+  wire(p) { return this.boss ? '~' + p.slice(this.root.length) : p; }
+  pathOf(v) { const p = v.get('p'); return this.boss ? (/^~\/(?!.*(^|\/)\.\.?(\/|$))/.test(p) ? this.root + p.slice(1) : '') : p; }
   file(p) { const f = this.app.vault.getAbstractFileByPath(p); return f instanceof TFile ? f : null; }
   get online() { return this.status === 'live'; }
 
@@ -70,19 +76,22 @@ class Sync {
     const cfg = this.config(); if (!cfg || this.on) return; this.on = true; this.root = cfg.folder || this.c.sharedRoot() || 'Shared'; this.gen = (this.gen || 0) + 1;
     try {
       if (await this.relayInTheWay(this.root)) { this.on = false; this.say('stopped', 'Relay is still syncing this folder. Two syncs on one folder would double your text, so switch Relay off first.'); return; }
-      this.crypto = await SyncCrypto.make(cfg.secret); this.host = cfg.host;
+      if (this.boss && cfg.mine && !this.app.vault.getAbstractFileByPath(this.root)) { this.on = false; this.say('stopped', 'The folder ' + this.root + ' is not there any more. Share your private folder again.'); return; }
+      this.crypto = await SyncCrypto.make(cfg.secret); this.host = (this.boss || this).host = this.boss ? this.boss.host : cfg.host;
       const id = (await this.crypto.name('store')).slice(0, 16); this.store = await SyncStore.open('althas-sync-' + (this.app.appId || 'vault') + '-' + id + '-' + syncKeyOf(this.root));
       const { docs, state } = await this.store.all();
       this.seq = state.seq || 0; this.known = state.known || {}; this.hashes = state.hashes || {}; this.recs = new Map(); this.touched = new Set(); this.sentN = 0;
       for (const d of docs) this.rec(d.id, d);
       this.meta = this.rec('meta'); this.files = this.meta.doc.getMap('files'); this.reindex();
       this.files.observeDeep((ev, tr) => { this.reindex(); if (tr.origin === 'remote') this.later('reconcile', 250, () => this.job(() => this.reconcile())); });
+      if (!this.boss) { this.desk = this.meta.doc.getMap('desk'); this.desk.observe(() => this.later('desk', 200, () => this.deskWork().catch((e) => console.error('Althas sync', e)))); } else this.eachView((v) => { this.loaded.set(v.editor.cm, v.file); this.born.set(v.editor.cm, v.editor.cm.state.doc.toString()); });
       if (!this.app.vault.getAbstractFileByPath(this.root)) await this.app.vault.createFolder(this.root).catch(() => {});
       this.first = !Object.keys(this.known).length; this.say('connecting');
-      await this.job(() => this.scanLocal()); this.connect();
+      await this.job(() => this.scanLocal()); this.connect(); if (!this.boss) for (const x of cfg.rooms || []) this.openRoom(x);
     } catch (e) { console.error('Althas sync', e); this.on = false; this.say('stopped', String(e.message || e)); }
   }
   async stop() {
+    for (const g of this.guests.values()) await g.stop(); this.guests.clear();
     if (!this.on) return; this.on = false; this.gen++; for (const k of Object.keys(this.timers || {})) clearTimeout(this.timers[k]); this.timers = {}; clearInterval(this.beat);
     for (const r of this.recs.values()) this.flush(r); await (this.out || Promise.resolve()).catch(() => {}); await this.queue; await this.save(); if (this.ws) { this.ws.onclose = null; this.ws.close(); this.ws = null; } this.store.close(); this.people.clear(); this.say('off');
   }
@@ -107,16 +116,16 @@ class Sync {
     try { await this.store.save(docs, { seq: this.seq, known: { ...this.known }, hashes: { ...this.hashes } }); } catch (e) { ids.forEach((i) => this.touched.add(i)); if (this.on) console.error('Althas sync', e); }
   }
   reindex() {
-    const map = new Map(), twins = []; this.files.forEach((v, id) => { if (v.get('d')) return; const k = syncKeyOf(v.get('p')), o = map.get(k); if (!o) map.set(k, id); else { twins.push(o < id ? id : o); map.set(k, o < id ? o : id); } }); this.index = map; this.twins = twins;
+    const map = new Map(), twins = []; this.files.forEach((v, id) => { if (v.get('d')) return; const k = syncKeyOf(this.pathOf(v)), o = map.get(k); if (!o) map.set(k, id); else { twins.push(o < id ? id : o); map.set(k, o < id ? o : id); } }); this.index = map; this.twins = twins;
   }
   idOf(p) { return this.index.get(syncKeyOf(p)); }
   // A rename by someone else may not have reached this disk yet: what lies here goes by the name it has here.
   idAt(p) { for (const id in this.known) if (this.known[id] === p) { const v = this.files.get(id); if (v && !v.get('d')) return id; } const id = this.idOf(p); return id && (!this.known[id] || this.known[id] === p || !this.file(this.known[id])) ? id : undefined; }
-  disk(id) { const k = this.known[id]; return k && this.file(k) ? k : this.files.get(id).get('p'); }
+  disk(id) { const k = this.known[id]; return k && this.file(k) ? k : this.pathOf(this.files.get(id)); }
 
   // ---------- connection ----------
   connect() {
-    if (!this.on) return; const gen = this.gen, ws = new WebSocket(this.host.replace(/^http/, 'ws') + '/ws', ['althas', this.crypto.token].concat((this.config() || {}).claim ? ['claim'] : [])); ws.binaryType = 'arraybuffer'; this.ws = ws; this.ready = false; let chain = Promise.resolve();
+    if (!this.on) return; const gen = this.gen, ws = new WebSocket(this.host.replace(/^http/, 'ws') + this.at('/ws'), ['althas', this.crypto.token].concat((this.config() || {}).claim ? ['claim'].concat(this.boss ? [this.boss.crypto.token] : []) : [])); ws.binaryType = 'arraybuffer'; this.ws = ws; this.ready = false; let chain = Promise.resolve();
     const alive = () => this.ws === ws && gen === this.gen;
     ws.onopen = () => { this.heard = Date.now(); ws.send(syncPack({ t: 'hello', since: this.seq })); };
     ws.onmessage = (e) => { this.heard = Date.now(); chain = chain.then(() => (alive() ? this.receive(e.data) : null)).catch((x) => console.error('Althas sync', x)); };
@@ -139,7 +148,7 @@ class Sync {
     else if (h.t === 'ready') {
       this.ready = true; this.tries = 0; this.inflight = new Map(); const c = this.config(); if (c && c.claim) { delete c.claim; this.setConfig(c); }
       this.say('busy'); await this.job(() => this.reconcile(true)); for (const r of this.recs.values()) if (r.dirty) this.push(r, syncState(r.doc));
-      await this.out; if (this.ready) this.say('live'); this.sendHere(true); this.later('backup', 5000, () => this.backup());
+      await this.out; if (this.ready) this.say('live'); this.sendHere(true); this.later('backup', 5000, () => this.backup()); if (this.boss) this.boss.announce(this); else this.later('desk', 300, () => this.deskWork().catch((e) => console.error('Althas sync', e)));
     } else if (h.t === 'here') { const p = JSON.parse(new TextDecoder().decode(await this.crypto.open(body, 'here'))), fresh = !this.people.has(p.id); if (p.bye) this.people.delete(p.id); else this.people.set(p.id, { ...p, at: Date.now() }); if (fresh && !p.bye) this.sendHere(true); this.showCursors(); this.watchers.forEach((w) => w()); }
     else if (h.t === 'error') console.error('Althas sync: storage says', h.text);
   }
@@ -149,34 +158,34 @@ class Sync {
     this.out = (this.out || Promise.resolve()).then(async () => { const d = await this.crypto.seal(u, r.id); if (this.ws === ws && ws && ws.readyState === 1) ws.send(syncPack({ t: 'u', doc: r.id, n }, d)); }).catch((e) => console.error('Althas sync', e)); return this.out;
   }
   snapshot(r) { r.n = 0; const upto = this.seq, u = syncState(r.doc), ws = this.ws; this.out = this.out.then(async () => { const d = await this.crypto.seal(u, r.id); if (this.ws === ws && ws && ws.readyState === 1) ws.send(syncPack({ t: 'snap', doc: r.id, upto }, d)); }).catch(console.error); }
-  async web(path, method, body) { const r = await obsidian.requestUrl({ url: this.host + path, method: method || 'GET', body, contentType: body ? 'application/octet-stream' : undefined, headers: { Authorization: 'Bearer ' + this.crypto.token }, throw: false }); if (r.status !== 200) throw new Error('Storage answered ' + r.status); return r; }
+  async web(path, method, body) { const r = await obsidian.requestUrl({ url: this.host + this.at(path), method: method || 'GET', body, contentType: body ? 'application/octet-stream' : undefined, headers: { Authorization: 'Bearer ' + this.crypto.token }, throw: false }); if (r.status !== 200) throw new Error('Storage answered ' + r.status); return r; }
 
   // ---------- the vault ----------
   async scanLocal() { // what changed on this computer while Obsidian was closed
-    for (const id of Object.keys(this.known)) { const v = this.files.get(id); if (!v || v.get('d')) continue; const f = this.file(this.known[id]); if (f && v.get('k') === 't' && this.known[id] === v.get('p')) await this.syncFile(id); }
+    for (const id of Object.keys(this.known)) { const v = this.files.get(id); if (!v || v.get('d')) continue; const f = this.file(this.known[id]); if (f && v.get('k') === 't' && this.known[id] === this.pathOf(v)) await this.syncFile(id); }
   }
   createEntry(f, text, hash) {
     const id = syncB64(crypto.getRandomValues(new Uint8Array(12))), v = new Yjs.Map(); this.known[id] = f.path;
     if (text !== null) { const r = this.rec(id); r.doc.transact(() => { r.doc.getMap('m').set('v', 1); if (text) syncText(r.doc).insert(0, text); }, 'local'); this.based(r, syncState(r.doc)); if (this.ready) this.flush(r); }
-    this.meta.doc.transact(() => { v.set('p', f.path); v.set('k', text !== null ? 't' : 'b'); if (hash) { v.set('h', hash); v.set('s', f.stat.size); } this.files.set(id, v); }, 'local'); this.touch(this.meta); return id;
+    this.meta.doc.transact(() => { v.set('p', this.wire(f.path)); v.set('k', text !== null ? 't' : 'b'); if (hash) { v.set('h', hash); v.set('s', f.stat.size); } this.files.set(id, v); }, 'local'); this.touch(this.meta); return id;
   }
   isText(f) { return f.extension === 'md' && f.stat.size < 600 * 1024; }
   async reconcile(starting) {
     if (!this.ready) return; const V = this.app.vault;
     // two people made the same note at the same time: keep both
     for (const id of this.twins.slice()) {
-      const v = this.files.get(id), p = v.get('p'), w = this.idOf(p), a = this.recs.get(id), b = this.recs.get(w); if (v.get('k') === 't' && !(a && a.got && b && b.got)) { this.later('reconcile', 2000, () => this.job(() => this.reconcile())); continue; }
+      const v = this.files.get(id), p = this.pathOf(v), w = this.idOf(p), a = this.recs.get(id), b = this.recs.get(w); if (v.get('k') === 't' && !(a && a.got && b && b.got)) { this.later('reconcile', 2000, () => this.job(() => this.reconcile())); continue; }
       const same = v.get('k') === 't' ? !syncText(a.doc).length || syncText(a.doc).toString() === syncText(b.doc).toString() : v.get('h') === this.files.get(w).get('h');
-      this.meta.doc.transact(() => { if (same) v.set('d', Date.now()); else v.set('p', p.replace(/(\.[^./]*)?$/, ' (' + id.slice(0, 4) + ')$1')); }, 'local'); if (this.known[id]) delete this.known[id];
+      this.meta.doc.transact(() => { if (same) v.set('d', Date.now()); else v.set('p', this.wire(p.replace(/(\.[^./]*)?$/, ' (' + id.slice(0, 4) + ')$1'))); }, 'local'); if (this.known[id]) delete this.known[id];
     }
     const missing = []; if (starting) for (const id of Object.keys(this.known)) { const v = this.files.get(id); if (v && !v.get('d') && !this.file(this.known[id])) missing.push(id); }
-    if (missing.length && missing.length <= 3) this.meta.doc.transact(() => missing.forEach((id) => { this.files.get(id).set('d', Date.now()); delete this.known[id]; }), 'local');
+    if (this.theirs) missing.forEach((id) => delete this.known[id]); else if (missing.length && missing.length <= 3) this.meta.doc.transact(() => missing.forEach((id) => { this.files.get(id).set('d', Date.now()); delete this.known[id]; }), 'local');
     else if (missing.length) { new Notice(missing.length + ' shared files were missing on this computer. They are being brought back, nothing was deleted for the others.', 12000); missing.forEach((id) => delete this.known[id]); }
     // gone for everyone: into this vault's own trash
     for (const [id, p] of Object.entries(this.known)) { const v = this.files.get(id); if (!v || !v.get('d')) continue; delete this.known[id]; const f = this.file(p); if (f && !this.idOf(p)) { try { if (v.get('k') === 't') await this.keep(p, await V.read(f), 'deleted'); await V.trash(f, false); } catch (e) { console.error(e); } } }
     const ids = [...this.index.entries()].map((x) => x[1]); let i = 0; const soon = [];
     for (const id of ids) {
-      if (!this.on) return; const v = this.files.get(id), p = v.get('p'), old = this.known[id]; i++;
+      if (!this.on) return; const v = this.files.get(id), p = this.pathOf(v), old = this.known[id]; i++;
       if (!this.inside(p)) continue; // never write anywhere else
       if (this.status !== 'live' && i % 10 === 0) this.say(this.status, i + ' / ' + ids.length);
       if (old && old !== p && this.file(old) && !this.file(p)) { await this.folderFor(p); this.own.set(id, p); await V.rename(this.file(old), p).then(() => { this.known[id] = p; }, (e) => console.warn(e)); this.own.delete(id); this.touch(this.meta); }
@@ -184,7 +193,7 @@ class Sync {
     }
     // files nobody has yet
     for (const f of V.getFiles()) if (this.inside(f.path)) await this.addFile(f);
-    let k = 0; for (const id of soon) { if (!this.on) return; if (++k % 5 === 0 && this.status !== 'live') this.say(this.status, 'pictures ' + k + ' / ' + soon.length); try { await this.syncBinary(id); } catch (e) { console.error('Althas sync', this.files.get(id).get('p'), e); this.later('reconcile', 30000, () => this.job(() => this.reconcile())); } }
+    let k = 0; for (const id of soon) { if (!this.on) return; if (++k % 5 === 0 && this.status !== 'live') this.say(this.status, 'pictures ' + k + ' / ' + soon.length); try { await this.syncBinary(id); } catch (e) { console.error('Althas sync', this.pathOf(this.files.get(id)), e); this.later('reconcile', 30000, () => this.job(() => this.reconcile())); } }
   }
   async folderFor(p) { const parts = p.split('/').slice(0, -1); for (let i = 1; i <= parts.length; i++) { const d = parts.slice(0, i).join('/'); if (!this.app.vault.getAbstractFileByPath(d)) await this.app.vault.createFolder(d).catch(() => {}); } }
   async addFile(f) {
@@ -312,9 +321,11 @@ class Sync {
       },
       provide: (f) => W.EditorView.decorations.from(f),
     });
-    const fresh = W.ViewPlugin.fromClass(class { constructor(view) { me.fresh(view); setTimeout(() => me.opened(view), 0); } update(u) { if (u.docChanged && !u.transactions.some((t) => t.annotation(me.remoteMark))) me.typed(u.view, u.transactions.some((t) => t.isUserEvent('set'))); if (u.selectionSet || u.docChanged) { if (me.on && me.ready && me.bound && me.bound.get(u.view)) me.sendHere(); } } });
+    const fresh = W.ViewPlugin.fromClass(class { constructor(view) { me.all().forEach((x) => x.fresh(view)); setTimeout(() => me.all().forEach((x) => x.opened(view)), 0); } update(u) { if (u.docChanged && !u.transactions.some((t) => t.annotation(me.remoteMark))) { const set = u.transactions.some((t) => t.isUserEvent('set')); me.all().forEach((x) => x.typed(u.view, set)); } if (u.selectionSet || u.docChanged) { for (const x of me.all()) if (x.on && x.ready && x.bound && x.bound.get(u.view)) x.sendHere(); } } });
     return [field, fresh];
   }
+  giveBack() { this.later('back', 600, () => { new Notice('That note belongs to ' + this.root.split('/').pop() + '. It was put back.'); this.job(() => this.reconcile()); }); }
+  eachView(fn) { this.app.workspace.iterateAllLeaves((l) => { const v = l.view; if (v && v.file && v.editor && v.editor.cm && v.getMode) fn(v); }); }
   fresh(cm) { const v = this.viewOf(cm); if (this.bound) this.bound.delete(cm); this.born.set(cm, cm.state.doc.toString()); if (v) this.loaded.set(cm, v.file); else this.loaded.delete(cm); } // runs at the moment the text is put in
   opened(cm) { if (!this.loaded.get(cm)) this.fresh(cm); if (!this.on || !this.index) return; const p = this.whose(cm); if (!p || !this.inside(p)) return; const id = this.idAt(p); if (id) this.job(() => this.syncFile(id)).then(() => this.showCursors()); }
 
@@ -323,28 +334,83 @@ class Sync {
   async mk(dir) { const A = this.app.vault.adapter; let d = ''; for (const s of dir.split('/')) { d += (d ? '/' : '') + s; if (!(await A.exists(d))) await A.mkdir(d).catch(() => {}); } }
   async keep(path, data, why) { const d = new Date(), stamp = d.toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '-'), to = `${this.safe}/${why}/${stamp} ${path.split('/').pop()}`; await this.mk(this.safe + '/' + why); const A = this.app.vault.adapter; if (typeof data === 'string') await A.write(to, data); else await A.writeBinary(to, data); }
   async backup() {
-    const A = this.app.vault.adapter, day = new Date().toISOString().slice(0, 10), dir = this.safe + '/days/' + day; if (await A.exists(dir)) return;
+    const A = this.app.vault.adapter, day = new Date().toISOString().slice(0, 10), dir = this.safe + '/days/' + day; if (await A.exists(dir + '/' + this.root)) return;
     for (const f of this.app.vault.getFiles()) if (this.inside(f.path) && ['md', 'canvas', 'base'].includes(f.extension)) { const to = dir + '/' + f.path; await this.mk(to.split('/').slice(0, -1).join('/')); await A.write(to, await this.app.vault.read(f)); }
     const days = (await A.list(this.safe + '/days')).folders.sort(); for (const old of days.slice(0, -7)) await A.rmdir(old, true).catch(() => {});
   }
 
+  // ---------- private folders for the DM ----------
+  // Every shared private folder is a room of its own with its own key. The key lies in the party's room, locked so that only the DM's computer can open it.
+  isDm() { return /^(dm|gm)$/i.test((this.plugin.settings.userName || '').trim()); }
+  dm() { return (this.desk && this.desk.get('dm')) || null; }
+  meDm() { const c = this.config(), d = this.dm(); return !!(c && c.dm && d && d.pub === c.dm.pub); }
+  async number(pub) { const h = await crypto.subtle.digest('SHA-256', syncUnb64(pub)), n = String(new DataView(h).getUint32(0) % 1e8).padStart(8, '0'); return n.slice(0, 4) + ' ' + n.slice(4); } // both see the same one
+  myRoom() { return ((this.config() || {}).rooms || []).find((x) => x.mine); }
+  tell(k, v) { this.meta.doc.transact(() => { if (v) this.desk.set(k, v); else this.desk.delete(k); }, 'local'); this.touch(this.meta); }
+  async beDm() {
+    const k = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']), c = this.config();
+    c.dm = { pub: syncB64(new Uint8Array(await crypto.subtle.exportKey('raw', k.publicKey))), key: await crypto.subtle.exportKey('jwk', k.privateKey) }; await this.setConfig(c); this.tell('dm', { pub: c.dm.pub, at: Date.now() });
+  }
+  async lock(bits, a, b) { const x = new Uint8Array([...new Uint8Array(bits), ...a, ...b]); return crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', x), 'AES-GCM', false, ['encrypt', 'decrypt']); }
+  async sealFor(pub, text) {
+    const to = syncUnb64(pub), eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']), e = new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey)), their = await crypto.subtle.importKey('raw', to, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const key = await this.lock(await crypto.subtle.deriveBits({ name: 'ECDH', public: their }, eph.privateKey, 256), e, to), iv = crypto.getRandomValues(new Uint8Array(12)); return [syncB64(e), syncB64(iv), syncB64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(text))))].join('.');
+  }
+  async openSealed(t) {
+    const [e, iv, d] = t.split('.').map(syncUnb64), me = this.config().dm, k = await crypto.subtle.importKey('jwk', me.key, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']), eph = await crypto.subtle.importKey('raw', e, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, await this.lock(await crypto.subtle.deriveBits({ name: 'ECDH', public: eph }, k, 256), e, syncUnb64(me.pub)), d));
+  }
+  openRoom(x) { if (this.guests.has(x.id) || !this.on) return; const g = new Sync(this.plugin, this, x); g.me = this.me; g.cmState = this.cmState; g.remoteMark = this.remoteMark; g.setCursors = this.setCursors; this.guests.set(x.id, g); g.events(); g.start(); return g; }
+  async shareMine() { // a player lets the DM in
+    const d = this.dm(), folder = this.c.privateRoot(); if (!d) throw new Error('The DM has not joined yet.'); if (!folder) throw new Error('You have no private folder yet.');
+    if ((await this.check(this.host)).althas < 2) throw new Error('The storage is still the old version. Update it first (Cloudflare does that by itself after a few minutes).');
+    const c = this.config(), old = this.myRoom(); if (old) await this.unshare(); const c2 = this.config(); c2.asked = true;
+    const x = { id: syncHex(crypto.getRandomValues(new Uint8Array(12))), secret: syncB64(crypto.getRandomValues(new Uint8Array(32))), folder, mine: true, claim: true, to: d.pub }; c2.rooms = (c2.rooms || []).concat(x); await this.setConfig(c2); this.openRoom(x);
+  }
+  async announce(g) { const x = g.own0; if (!x.mine || !this.desk || this.desk.has('room:' + x.id)) return; this.tell('room:' + x.id, { n: x.folder.split('/').pop(), to: x.to, k: await this.sealFor(x.to, x.secret) }); this.watchers.forEach((w) => w()); }
+  async unshare() { const x = this.myRoom(); if (!x) return; const g = this.guests.get(x.id); this.guests.delete(x.id); if (g) await g.stop(); const c = this.config(); c.rooms = c.rooms.filter((y) => y.id !== x.id); await this.setConfig(c); this.tell('room:' + x.id, null); this.watchers.forEach((w) => w()); }
+  get players() { return [...this.guests.values()].filter((g) => g.theirs && g.root); }
+  hides(path) { return this.players.some((g) => path.startsWith(g.root + '/')); } // a player's notes never count as the DM's own
+  deskWork() { this.desking = (this.desking || Promise.resolve()).then(() => this.deskNow()).catch((e) => console.error('Althas sync', e)); return this.desking; }
+  async deskNow() {
+    if (!this.on || !this.ready) return; if (this.isDm() && !this.dm()) await this.beDm();
+    if (this.meDm()) {
+      const have = (this.config().rooms || []).slice(), pub = this.config().dm.pub; let base = this.c.campaignRoot ? this.c.campaignRoot() || '' : '';
+      for (const [k, v] of this.desk.entries()) {
+        if (!k.startsWith('room:') || v.to !== pub || have.some((x) => x.id === k.slice(5))) continue;
+        try { const id = k.slice(5), secret = await this.openSealed(v.k); let folder = this.c.join(base, 'Players/' + safeName(v.n)); if (have.some((x) => x.folder === folder) || this.app.vault.getAbstractFileByPath(folder)) folder += ' ' + id.slice(0, 4); if (!this.app.vault.getAbstractFileByPath(this.c.join(base, 'Players'))) await this.app.vault.createFolder(this.c.join(base, 'Players')).catch(() => {}); have.push({ id, secret, folder }); new Notice(v.n + ' shares the private folder with you. It is under Players.', 8000); } catch (e) { console.warn('Althas sync: a private folder could not be opened', e); }
+      }
+      for (const x of have.filter((y) => !y.mine && !this.desk.has('room:' + y.id))) { // taken back: our copy goes too
+        const g = this.guests.get(x.id); this.guests.delete(x.id); if (g) await g.stop(); have.splice(have.indexOf(x), 1); const f = this.app.vault.getAbstractFileByPath(x.folder); if (f) await this.app.vault.trash(f, false).catch(console.error);
+      }
+      const c = this.config(); if (!c) return; c.rooms = have.map((x) => (c.rooms || []).find((y) => y.id === x.id) || x); await this.setConfig(c); for (const x of c.rooms) this.openRoom(x);
+    }
+    this.watchers.forEach((w) => w()); this.offer();
+  }
+  offer() { // asked once, when there is a DM and a private folder
+    const c = this.config(), d = this.dm(); if (!c || c.asked || !d || this.isDm() || this.meDm() || this.asking || this.myRoom() || this.c.privateRoot() === null || !this.c.settled()) return;
+    this.asking = true; this.number(d.pub).then((n) => new ShareModal(this, n).open());
+  }
+
   // ---------- events ----------
-  install() {
-    const p = this.plugin, V = this.app.vault; this.me = syncB64(crypto.getRandomValues(new Uint8Array(9)));
-    const ext = this.editorParts(); if (ext) p.registerEditorExtension(ext); else return;
-    const act = (f) => this.on && this.index && f instanceof TFile && this.inside(f.path);
+  events() {
+    const p = this.plugin, V = this.app.vault, act = (f) => this.on && this.index && f instanceof TFile && this.inside(f.path);
     p.registerEvent(V.on('create', (f) => { if (act(f)) this.later('new' + f.path, 300, () => this.job(async () => { const g = this.file(f.path); if (!g || !this.ready) return; const id = this.idAt(g.path); if (!id) await this.addFile(g); else if (this.files.get(id).get('k') === 't') await this.syncFile(id); else await this.syncBinary(id); })); }));
     p.registerEvent(V.on('modify', (f) => { if (!act(f)) return; const id = this.idAt(f.path); if (!id) { if (this.ready) this.later('new' + f.path, 300, () => this.job(() => (this.file(f.path) ? this.addFile(f) : null))); return; } if (this.files.get(id).get('k') === 't') { const x = this.recs.get(id); if (x && this.views(f.path).some((cm) => this.bound && this.bound.get(cm) === x)) this.fromDisk(x); else this.later('mod' + id, 60, () => this.job(() => this.syncFile(id))); } else if (this.ready) this.later('mod' + id, 800, () => this.job(() => this.syncBinary(id))); }));
     p.registerEvent(V.on('rename', (f, old) => {
       if (!this.on || !this.index) return; const pre = old + '/', list = f instanceof TFile ? [[Object.keys(this.known).find((id) => this.known[id] === old) || this.idOf(old), f.path]] : Object.keys(this.known).filter((id) => this.known[id].startsWith(pre)).map((id) => [id, f.path + '/' + this.known[id].slice(pre.length)]);
-      this.meta.doc.transact(() => { for (const [id, to] of list) { const v = id && this.files.get(id); if (!v || v.get('d')) continue; if (v.get('p') === to || this.own.get(id) === to) { this.known[id] = to; continue; } if (this.inside(to)) { this.files.get(id).set('p', to); this.known[id] = to; } else { delete this.known[id]; this.files.get(id).set('d', Date.now()); } } }, 'local');
+      this.meta.doc.transact(() => { for (const [id, to] of list) { const v = id && this.files.get(id); if (!v || v.get('d')) continue; if (this.pathOf(v) === to || this.own.get(id) === to) { this.known[id] = to; continue; } if (this.inside(to)) { this.files.get(id).set('p', this.wire(to)); this.known[id] = to; } else { delete this.known[id]; if (this.theirs) this.giveBack(); else this.files.get(id).set('d', Date.now()); } } }, 'local');
       if (act(f) && !this.idAt(f.path)) this.later('new' + f.path, 300, () => this.job(() => (this.ready && this.file(f.path) ? this.addFile(this.file(f.path)) : null)));
     }));
-    p.registerEvent(V.on('delete', (f) => { if (!act(f)) return; const id = this.idAt(f.path); if (id && this.known[id] && this.ready) this.later('del' + id, 400, () => { if (this.file(f.path)) return; delete this.known[id]; this.meta.doc.transact(() => this.files.get(id).set('d', Date.now()), 'local'); }); }));
+    p.registerEvent(V.on('delete', (f) => { if (!act(f)) return; const id = this.idAt(f.path); if (id && this.known[id] && this.ready) this.later('del' + id, 400, () => { if (this.file(f.path)) return; delete this.known[id]; if (this.theirs) { this.giveBack(); return; } this.meta.doc.transact(() => this.files.get(id).set('d', Date.now()), 'local'); }); }));
     p.registerEvent(this.app.workspace.on('file-open', () => { if (this.online) this.sendHere(); }));
     p.registerEvent(this.app.workspace.on('layout-change', () => { if (this.on && this.index) this.later('layout', 400, () => { const f = this.app.workspace.getActiveFile(), id = f && this.inside(f.path) && this.idAt(f.path); if (id && this.files.get(id).get('k') === 't') this.job(() => this.syncFile(id)); }); }));
-    p.registerEvent(this.app.workspace.on('quit', (t) => { if (this.on && t && t.addPromise) t.addPromise(this.stop()); }));
     p.registerDomEvent(window, 'online', () => { if (this.on && !this.ws) this.later('connect', 200, () => this.connect()); });
+  }
+  install() {
+    const p = this.plugin; this.me = syncB64(crypto.getRandomValues(new Uint8Array(9)));
+    const ext = this.editorParts(); if (ext) p.registerEditorExtension(ext); else return; this.events();
+    p.registerEvent(this.app.workspace.on('quit', (t) => { if (this.on && t && t.addPromise) t.addPromise(this.stop()); }));
     p.register(() => { this.stop(); });
     if (p.registerObsidianProtocolHandler) p.registerObsidianProtocolHandler('althas-join', (q) => new SyncModal(this, q.i || '').open());
     p.addCommand({ id: 'sync', name: 'Sync with the party …', callback: () => new SyncModal(this).open() });
@@ -366,9 +432,9 @@ class SyncModal extends Modal {
   onOpen() { this.modalEl.addClass('alx-modal'); this.w = () => this.draw(); this.s.watchers.add(this.w); this.draw(); }
   onClose() { this.s.watchers.delete(this.w); }
   draw() {
-    const s = this.s, on = !!s.config(), c = this.contentEl, sig = on ? s.status + s.detail + [...s.people.values()].map((p) => p.name).join() : 'new'; if (sig === this.sig) return; this.sig = sig; c.empty(); this.titleEl.setText('Sync with the party');
+    const s = this.s, on = !!s.config(), c = this.contentEl, sig = on ? s.status + s.detail + [...s.people.values()].map((p) => p.name).join() + (s.dm() ? s.dm().pub : '') + JSON.stringify(s.all().slice(1).map((g) => [g.root, g.status, g.detail])) + s.c.privateRoot() : 'new'; if (sig === this.sig) return; this.sig = sig; c.empty(); this.titleEl.setText('Sync with the party');
     if (!on) {
-      c.createEl('p', { text: 'Only the shared folder is synced, live and encrypted. Your private folder never leaves this computer.' }); let v = this.given;
+      c.createEl('p', { text: 'Only the shared folder is synced, live and encrypted. Your private folder stays on this computer, unless you share it with the DM.' }); let v = this.given;
       const err = createDiv({ cls: 'alx-err' }), run = (b, f) => async () => { err.setText(''); b.setDisabled(true); try { await f(); } catch (e) { err.setText(e.message || String(e)); } b.setDisabled(false); };
       new Setting(c).setName('Join').setDesc('Paste the invite you got.').addText((t) => { t.setPlaceholder('https://…#…').setValue(v).onChange((x) => { v = x; }); }).addButton((b) => b.setButtonText('Join').setCta().onClick(run(b, () => s.join(v))));
       let a = ''; const d = c.createEl('details'); d.createEl('summary', { text: 'I am setting it up for the party' }); new Setting(d).setName('Address of the storage').setDesc('For example althas-sync.name.workers.dev').addText((t) => t.onChange((x) => { a = x; })).addButton((b) => b.setButtonText('Start').onClick(run(b, () => s.create(a)))); c.append(err); return;
@@ -378,7 +444,31 @@ class SyncModal extends Modal {
     if (s.big.length) c.createEl('p', { cls: 'alx-soft', text: 'Too big to sync (over 25 MB): ' + s.big.map((x) => x.split('/').pop()).join(', ') });
     new Setting(c).setName('Invite').setDesc('Send it only to your party. Whoever has it can read and change the shared folder.').addButton((b) => b.setButtonText('Copy invite').setCta().onClick(async () => { await navigator.clipboard.writeText(s.invite()); new Notice('Invite copied.'); }));
     if (s.status === 'stopped') new Setting(c).setName('Try again').addButton((b) => b.setButtonText('Connect').onClick(async () => { await s.stop(); await s.start(); }));
+    this.privatePart(c);
     new Setting(c).setName('Safety copies').setDesc('The last 7 days and everything that was replaced or deleted, only on this computer: ' + s.safe);
     new Setting(c).setName('Stop syncing here').setDesc('Your files stay where they are.').addButton((b) => b.setButtonText('Stop').onClick(async () => { await s.leave(); this.sig = ''; this.draw(); }));
   }
+  privatePart(c) {
+    const s = this.s, d = s.dm(), mine = s.myRoom(), again = () => { this.sig = ''; this.draw(); }, go = (b, f) => async () => { b.setDisabled(true); try { await f(); } catch (e) { new Notice(e.message || String(e), 8000); } again(); };
+    const num = (box) => { if (d) s.number(d.pub).then((n) => { box.createDiv({ cls: 'setting-item-description', text: (s.meDm() ? 'Your DM number: ' : 'Number of the DM: ') + n + '. Both of you must see the same one.' }); }); };
+    if (s.meDm()) { const set = new Setting(c).setName('Private folders of the players').setDesc(s.players.length ? s.players.map((g) => g.root.split('/').pop() + (g.status === 'live' ? '' : ' (' + (g.detail || g.status) + ')')).join(', ') : 'Nobody shares one yet. Every player is asked once.'); num(set.infoEl); return; }
+    if (s.isDm()) { new Setting(c).setName('You are not the DM on this computer').setDesc('Another computer is. If you changed computers, take over. The players then have to share again.').addButton((b) => b.setButtonText('Take over').onClick(go(b, async () => { await s.beDm(); await s.deskWork(); }))); return; }
+    const root = s.c.privateRoot(); if (root === null) return; const set = new Setting(c).setName('Your private folder').infoEl.parentElement, info = set.querySelector('.setting-item-info'), desc = info.querySelector('.setting-item-description'), ctl = set.querySelector('.setting-item-control');
+    const btn = (t, cta, f) => { const b = ctl.createEl('button', { text: t, cls: cta ? 'mod-cta' : '' }); b.onclick = go({ setDisabled: (x) => { b.disabled = x; } }, f); };
+    if (!d) desc.setText(root + ' stays on this computer. You can share it with the DM as soon as the DM has joined.');
+    else if (mine && mine.to === d.pub) { const g = s.guests.get(mine.id); desc.setText(mine.folder + ' is shared with the DM, nobody else sees it.' + (g && g.status === 'stopped' ? ' ' + g.detail : '')); num(info); btn('Take back', false, () => s.unshare()); }
+    else { desc.setText(mine ? 'There is a new DM. Share ' + root + ' again?' : root + ' stays on this computer. The DM can read and write there if you share it.'); num(info); btn('Share with the DM', true, () => s.shareMine()); }
+  }
+}
+
+class ShareModal extends Modal {
+  constructor(sync, number) { super(sync.app); this.s = sync; this.n = number; }
+  onOpen() {
+    const s = this.s, c = this.contentEl; this.modalEl.addClass('alx-modal'); this.titleEl.setText('Share your private folder with the DM?');
+    c.createEl('p', { text: 'The DM can then read ' + s.c.privateRoot() + ' live, and write there, for example to slip you a note. The other players see nothing of it.' });
+    c.createEl('p', { cls: 'alx-soft', text: 'Number of the DM: ' + this.n + '. Ask the DM to read out the number in the Sync window, it must be the same.' });
+    const no = async () => { const k = s.config(); k.asked = true; await s.setConfig(k); this.close(); };
+    new Setting(c).addButton((b) => b.setButtonText('Keep it private').onClick(no)).addButton((b) => b.setButtonText('Share with the DM').setCta().onClick(async () => { b.setDisabled(true); try { await s.shareMine(); new Notice('The DM can see your private folder now. You can take it back in the Sync window.', 8000); this.close(); } catch (e) { new Notice(e.message || String(e), 8000); b.setDisabled(false); } }));
+  }
+  onClose() { this.s.asking = false; }
 }

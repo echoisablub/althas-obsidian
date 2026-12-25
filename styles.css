@@ -552,3 +552,5 @@ button.all-chip { display: flex; align-items: center; gap: 8px; height: auto; pa
 .alx-modal .alx-state::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--text-faint); }
 .alx-modal .alx-state.is-live::before { background: var(--color-green); } .alx-modal .alx-state.is-stopped::before { background: var(--color-red); } .alx-modal .alx-state.is-busy::before, .alx-modal .alx-state.is-connecting::before { background: var(--color-yellow); }
 .alx-soft { color: var(--text-muted); margin-top: 0; } .alx-err { color: var(--text-error); } .alx-modal details { margin: 8px 0; } .alx-modal summary { color: var(--text-muted); cursor: pointer; }
+
+.alm-dm-own { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 4px 18px; } .alm-dm-own > div > :first-child { font-weight: 600; }
