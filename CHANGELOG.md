@@ -1,5 +1,9 @@
 # What is new
 
+## 1.15.1
+- Second computer: same invite, same name, then say yes on both. The private folder is linked by itself, no code needed.
+- The sync window says whether your computers are linked and whether the private folder is synced.
+
 ## 1.15.0
 - Be yourself on several computers: the sync window has a device code for your laptop and your PC, with the same private folder.
 - New settings page: updates, storage, next session, help.

@@ -669,3 +669,4 @@ button.alq-edit { position: absolute; right: 9px; bottom: 11px; width: 28px; hei
 /* ---------- settings ---------- */
 .alo .alo-top .setting-item-name { font-size: 1.25em; font-weight: 700; } .alo-news { margin: 0 0 8px; color: var(--text-muted); font-size: .92em; } .alo-news summary { cursor: pointer; } .alo-news > div { padding: 10px 2px 0; } .alo-news ul { margin: 4px 0 12px; padding-left: 20px; }
 .alo-bar { height: 7px; margin: 9px 0 6px; max-width: 420px; border-radius: 99px; overflow: hidden; background: var(--background-modifier-border); } .alo-bar i { display: block; height: 100%; border-radius: 99px; background: var(--alx-a, #cba6f7); transition: width .4s; } .alo-bar.is-high i { background: #f9e2af; } .alo-bar.is-full i { background: #f38ba8; }
+.alx-link { margin-top: 5px; color: var(--text-normal); } .alx-link.is-off { color: var(--text-warning, #f9e2af); }
