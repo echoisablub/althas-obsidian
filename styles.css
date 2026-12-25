@@ -670,3 +670,11 @@ button.alq-edit { position: absolute; right: 9px; bottom: 11px; width: 28px; hei
 .alo .alo-top .setting-item-name { font-size: 1.25em; font-weight: 700; } .alo-news { margin: 0 0 8px; color: var(--text-muted); font-size: .92em; } .alo-news summary { cursor: pointer; } .alo-news > div { padding: 10px 2px 0; } .alo-news ul { margin: 4px 0 12px; padding-left: 20px; }
 .alo-bar { height: 7px; margin: 9px 0 6px; max-width: 420px; border-radius: 99px; overflow: hidden; background: var(--background-modifier-border); } .alo-bar i { display: block; height: 100%; border-radius: 99px; background: var(--alx-a, #cba6f7); transition: width .4s; } .alo-bar.is-high i { background: #f9e2af; } .alo-bar.is-full i { background: #f38ba8; }
 .alx-link { margin-top: 5px; color: var(--text-normal); } .alx-link.is-off { color: var(--text-warning, #f9e2af); }
+
+/* ---------- phone and tablet ---------- */
+.alx-chip { position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom, 0px)); display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 999px; font-size: 14px; background: var(--background-secondary); border: 1px solid var(--background-modifier-border); box-shadow: 0 6px 22px rgba(0, 0, 0, .35); } .alx-chip.is-cta { background: var(--alx-a, #cba6f7); color: #1e1e2e; font-weight: 600; border: 0; } .alx-chip .am-ico svg { width: 16px; height: 16px; } body:has(.modal-container) .alx-chip, body:has(.am-full) .alx-chip { display: none; }
+.alx-chip { z-index: 100; }
+@container (max-width: 560px) { .am-toolbar .am-group { flex-wrap: wrap; } .am-toolbar .am-group .am-tool { flex: 0 0 auto; } }
+.is-mobile .am-root input.am-color { width: 26px; height: 26px; min-width: 0; padding: 0; flex: 0 0 auto; border-radius: 50%; } .is-mobile .am-root .am-swatch { flex: 0 0 auto; }
+.is-phone .alt-hero-kicker { font-size: .66em; letter-spacing: .08em; } .is-mobile :is(.all-edit, .alq-edit) { opacity: .8; }
+.is-mobile .am-side input:not([type]), .is-mobile .am-side input[type="text"] { width: 100%; background: var(--background-modifier-form-field); border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 6px 9px; color: var(--text-normal); }

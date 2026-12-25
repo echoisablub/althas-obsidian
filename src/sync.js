@@ -483,8 +483,15 @@ class Sync {
     const bar = p.addStatusBarItem(); bar.addClass('alx-bar', 'mod-clickable'); bar.onclick = () => new SyncModal(this).open();
     const LOOK = { live: ['cloud', 'Synced'], busy: ['refresh-cw', 'Syncing'], connecting: ['refresh-cw', 'Connecting'], offline: ['cloud-off', 'Offline, your notes are kept'], stopped: ['cloud-alert', 'Sync stopped'] };
     const draw = () => { const l = LOOK[this.status] || (this.c.sharedRoot() === null ? ['users', 'Join the party'] : null); bar.toggle(!!l); if (!l) return; bar.empty(); setIco(bar.createSpan({ cls: 'alx-ico' }), l[0]); const who = this.names(); bar.createSpan({ text: this.status === 'live' ? (who.length ? 'Synced with ' + who.join(', ') : l[1]) : l[1] + (this.status === 'busy' && this.detail ? ' ' + this.detail : '') }); bar.setAttribute('aria-label', this.detail || l[1]); };
+    if (obsidian.Platform && obsidian.Platform.isMobile) this.mobile(LOOK);
     this.watchers.add(draw); this.app.workspace.onLayoutReady(() => { draw(); });
     this.app.workspace.onLayoutReady(() => setTimeout(async () => { if (!this.config()) { const c = await this.remember(); if (c) this.app.saveLocalStorage('althas-sync', c); } this.start(); }, 300));
+  }
+  // Phones and tablets have no status bar: a button to join, afterwards an icon in the menu
+  mobile(LOOK) {
+    const p = this.plugin; p.addRibbonIcon('cloud', 'Althas: sync with the party', () => new SyncModal(this).open()); let chip = null;
+    const draw = () => { const l = this.config() ? ({ stopped: LOOK.stopped, offline: LOOK.offline })[this.status] : ['users', 'Join the party']; if (!l) { if (chip) chip.remove(); chip = null; return; } if (!chip) { chip = document.body.createDiv({ cls: 'alx-chip' }); chip.onclick = () => new SyncModal(this).open(); } chip.empty(); setIco(chip.createSpan({ cls: 'alx-ico' }), l[0]); chip.createSpan({ text: l[1] }); chip.toggleClass('is-cta', !this.config()); };
+    this.watchers.add(draw); this.app.workspace.onLayoutReady(() => setTimeout(draw, 1200)); p.register(() => { if (chip) chip.remove(); });
   }
   invite() { const c = this.config(); return c ? c.host + '#' + c.secret : ''; }
   async check(host) { const r = await obsidian.requestUrl({ url: host + '/status', throw: false }); let j = null; try { j = r.json; } catch (e) { /* not ours */ } if (!j || !j.althas) throw new Error('No Althas storage answers at this address.'); return j; }

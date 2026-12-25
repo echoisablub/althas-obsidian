@@ -1,5 +1,8 @@
 # What is new
 
+## 1.15.2
+- Phone and tablet: a button to join, the whole map toolbar, two fingers zoom the map.
+
 ## 1.15.1
 - Second computer: same invite, same name, then say yes on both. The private folder is linked by itself, no code needed.
 - The sync window says whether your computers are linked and whether the private folder is synced.

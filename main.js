@@ -372,7 +372,7 @@ class MapView extends MarkdownRenderChild {
     this.registerEvent(this.app.vault.on('modify', (f) => {
       if (f.path !== this.dataFile.path) return;
       clearTimeout(this._reloadT);
-      this._reloadT = setTimeout(() => (this.drag || this.draft || this.erasing || this.reveal) ? (this._pendingReload = true) : this.reload(), 120);
+      this._reloadT = setTimeout(() => (this.drag || this.draft || this.erasing || this.reveal || this.pinch) ? (this._pendingReload = true) : this.reload(), 120);
     }));
     this._ro = new ResizeObserver(() => this.render());
     this._ro.observe(this.canvas);
@@ -602,8 +602,16 @@ class MapView extends MarkdownRenderChild {
     this.erasing.ids.add(id); this.erasing.removed.push(it); this.data.items.delete(id); this.render();
   }
   clearMulti() { this.multi.clear(); if (this.sidePanel === 'multi') this.sidePanel = null; }
+  // two fingers: zoom and move
+  fingers() { const r = this.rect(), [a, b] = [...this.touches.values()]; return { d: Math.max(10, Math.hypot(a[0] - b[0], a[1] - b[1])), x: (a[0] + b[0]) / 2 - r.left, y: (a[1] + b[1]) / 2 - r.top }; }
+  pinchStart() {
+    if (this.drag && this.drag.type === 'move' && this.drag.moved) { const it = this.data.items.get(this.drag.id); if (it) it.pts = this.drag.orig; } if (this.drag && this.drag.type === 'movemulti') for (const [k, pts] of this.drag.orig) { const it = this.data.items.get(k); if (it) it.pts = pts; }
+    if (this.erasing) { this.erasing.removed.forEach((it) => this.data.items.set(it.id, it)); this.erasing = null; } if (this.reveal) { this.reveal = null; this.data.items.delete('fog-draft'); this._pendingReload = true; }
+    if (this.draft && this.draft.kind !== 'polygon') this.draft = null; this.drag = null; this.tap = null; this.pinch = this.fingers(); this.render();
+  }
   onDown(e) {
     if (e.button === 2) return;
+    if (e.pointerType === 'touch') { this.touches = this.touches || new Map(); if (e.isPrimary) this.touches.clear(); this.touches.set(e.pointerId, [e.clientX, e.clientY]); if (this.touches.size === 2) { this.pinchStart(); return; } if (this.touches.size > 2) return; this.pinch = null; }
     this.root.focus({ preventScroll: true });
     const p = this.toImg(e);
     const r = this.rect();
@@ -642,6 +650,7 @@ class MapView extends MarkdownRenderChild {
         return;
       }
     }
+    if (e.pointerType === 'touch' && (t === 'marker' || t === 'text')) { this.tap = { t, p, sp }; return; } // set on lifting the finger, a second one may still come
     if (t === 'marker') { this.createItem('marker', [p]); return; }
     if (t === 'text') { this.createText(p); return; }
     if (t === 'free') { this.draft = { kind: 'path', pts: [p], lastSp: sp }; this.render(); return; }
@@ -667,9 +676,12 @@ class MapView extends MarkdownRenderChild {
     }
   }
   onMove(e) {
+    if (e.pointerType === 'touch' && this.touches && this.touches.has(e.pointerId)) this.touches.set(e.pointerId, [e.clientX, e.clientY]);
+    if (this.pinch) { if (this.touches.size < 2) return; const f = this.fingers(), k = this.pinch; this.pinch = f; this.view.tx += f.x - k.x; this.view.ty += f.y - k.y; this.zoomAt(f.x, f.y, f.d / k.d); return; }
     const r = this.rect();
     const sp = [e.clientX - r.left, e.clientY - r.top];
     const p = this.toImg(e);
+    if (this.tap) { if (Math.hypot(sp[0] - this.tap.sp[0], sp[1] - this.tap.sp[1]) < 10) return; this.drag = { type: 'pan', sp: this.tap.sp, tx: this.view.tx, ty: this.view.ty }; this.tap = null; }
     if (this.drag && this.drag.type === 'pan') {
       this.view.tx = this.drag.tx + sp[0] - this.drag.sp[0]; this.view.ty = this.drag.ty + sp[1] - this.drag.sp[1]; this.render(); return;
     }
@@ -701,6 +713,8 @@ class MapView extends MarkdownRenderChild {
     this.hover(e, sp);
   }
   onUp(e) {
+    if (this.touches) this.touches.delete(e.pointerId); if (this.pinch) { if (!this.touches.size) { this.pinch = null; if (this._pendingReload) this.reload(); } return; }
+    if (this.tap) { const k = this.tap; this.tap = null; if (e.type !== 'pointercancel') { if (k.t === 'marker') this.createItem('marker', [k.p]); else this.createText(k.p); } return; }
     if (this.reveal) { this.revealDone().catch(console.error); return; }
     if (this.erasing) {
       const er = this.erasing; this.erasing = null;
@@ -4298,8 +4312,15 @@ class Sync {
     const bar = p.addStatusBarItem(); bar.addClass('alx-bar', 'mod-clickable'); bar.onclick = () => new SyncModal(this).open();
     const LOOK = { live: ['cloud', 'Synced'], busy: ['refresh-cw', 'Syncing'], connecting: ['refresh-cw', 'Connecting'], offline: ['cloud-off', 'Offline, your notes are kept'], stopped: ['cloud-alert', 'Sync stopped'] };
     const draw = () => { const l = LOOK[this.status] || (this.c.sharedRoot() === null ? ['users', 'Join the party'] : null); bar.toggle(!!l); if (!l) return; bar.empty(); setIco(bar.createSpan({ cls: 'alx-ico' }), l[0]); const who = this.names(); bar.createSpan({ text: this.status === 'live' ? (who.length ? 'Synced with ' + who.join(', ') : l[1]) : l[1] + (this.status === 'busy' && this.detail ? ' ' + this.detail : '') }); bar.setAttribute('aria-label', this.detail || l[1]); };
+    if (obsidian.Platform && obsidian.Platform.isMobile) this.mobile(LOOK);
     this.watchers.add(draw); this.app.workspace.onLayoutReady(() => { draw(); });
     this.app.workspace.onLayoutReady(() => setTimeout(async () => { if (!this.config()) { const c = await this.remember(); if (c) this.app.saveLocalStorage('althas-sync', c); } this.start(); }, 300));
+  }
+  // Phones and tablets have no status bar: a button to join, afterwards an icon in the menu
+  mobile(LOOK) {
+    const p = this.plugin; p.addRibbonIcon('cloud', 'Althas: sync with the party', () => new SyncModal(this).open()); let chip = null;
+    const draw = () => { const l = this.config() ? ({ stopped: LOOK.stopped, offline: LOOK.offline })[this.status] : ['users', 'Join the party']; if (!l) { if (chip) chip.remove(); chip = null; return; } if (!chip) { chip = document.body.createDiv({ cls: 'alx-chip' }); chip.onclick = () => new SyncModal(this).open(); } chip.empty(); setIco(chip.createSpan({ cls: 'alx-ico' }), l[0]); chip.createSpan({ text: l[1] }); chip.toggleClass('is-cta', !this.config()); };
+    this.watchers.add(draw); this.app.workspace.onLayoutReady(() => setTimeout(draw, 1200)); p.register(() => { if (chip) chip.remove(); });
   }
   invite() { const c = this.config(); return c ? c.host + '#' + c.secret : ''; }
   async check(host) { const r = await obsidian.requestUrl({ url: host + '/status', throw: false }); let j = null; try { j = r.json; } catch (e) { /* not ours */ } if (!j || !j.althas) throw new Error('No Althas storage answers at this address.'); return j; }
