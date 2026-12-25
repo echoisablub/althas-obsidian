@@ -1964,7 +1964,7 @@ class Companion {
   cardIcons(el) {
     el.querySelectorAll('.callout[data-callout-metadata*="icon-"]').forEach((c) => {
       const m = (c.getAttribute('data-callout-metadata') || '').match(/icon-([a-z0-9-]+)/); const ic = c.querySelector(':scope > .callout-title > .callout-icon');
-      if (m && ic && ic.dataset.alt !== m[1]) { ic.innerHTML = ''; if (obsidian.setIcon) obsidian.setIcon(ic, m[1]); ic.dataset.alt = m[1]; }
+      if (m && ic && (ic.dataset.alt !== m[1] || ic._alt !== ic.firstElementChild)) { ic.innerHTML = ''; if (obsidian.setIcon) obsidian.setIcon(ic, m[1]); ic.dataset.alt = m[1]; ic._alt = ic.firstElementChild; } // Obsidian may draw its own icon over it
     });
   }
 
