@@ -1472,7 +1472,7 @@ class AlthasMapPlugin extends Plugin {
       box.textContent = `Map data – ${d.items.size} markings on ${d.layers.size || 3} layers by ${authors.size} people. Managed by the Althas Map plugin; edit on the map.`;
     });
     this.addSettingTab(new AlthasMapSettingTab(this.app, this));
-    this.scheme = new Scheme(this); this.scheme.install(); this.companion = new Companion(this); this.features = new Features(this); this.edit = new Edit(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install(); this.edit.install(); this.lists = new Lists(this); this.lists.install(); this.frame = new Frame(this); this.frame.install(); this.web = new Web(this); this.web.install(); this.persona = new Persona(this); this.persona.install(); this.mood = new Mood(this); this.mood.install(); this.briefs = new Briefs(this); this.briefs.install(); this.tidy = new Tidy(this); this.tidy.install(); this.sync = new Sync(this); this.sync.install(); this.cal = new Cal(this); this.cal.install();
+    this.scheme = new Scheme(this); this.scheme.install(); this.companion = new Companion(this); this.features = new Features(this); this.edit = new Edit(this); this.more = new More(this); this.table = new Table(this); this.companion.install(); this.features.install(); this.more.install(); this.table.install(); this.edit.install(); this.lists = new Lists(this); this.lists.install(); this.frame = new Frame(this); this.frame.install(); this.web = new Web(this); this.web.install(); this.persona = new Persona(this); this.persona.install(); this.mood = new Mood(this); this.mood.install(); this.briefs = new Briefs(this); this.briefs.install(); this.tidy = new Tidy(this); this.tidy.install(); this.sync = new Sync(this); this.sync.install(); this.cal = new Cal(this); this.cal.install(); this.safe = new Safe(this); this.safe.install();
     this.addCommand({ id: 'check-update', name: 'Check for plugin updates', callback: () => this.checkUpdate(true) });
     this.app.workspace.onLayoutReady(() => { setTimeout(() => this.checkUpdate(false), 15000); });
     this.registerInterval(window.setInterval(() => this.checkUpdate(false), 6 * 3600 * 1000));
@@ -2034,6 +2034,7 @@ class Companion {
     const cfg = {}; source.split('\n').forEach((l) => { const m = l.match(/^\s*([\w-]+)\s*:\s*(.+?)\s*$/); if (m) cfg[m[1].toLowerCase()] = m[2]; });
     const want = (cfg.show || 'next, today, sessions, quests, questions, npcs').split(/[,\s]+/).filter(Boolean);
     const box = h('div', 'alt-stats', el);
+    if (want.includes('next') && this.plugin.cal) this.plugin.cal.card(el);
     const render = () => {
       box.empty();
       const all = this.files().filter((f) => !this.isTemplate(f));
@@ -4266,8 +4267,8 @@ class Sync {
   async mk(dir) { const A = this.app.vault.adapter; let d = ''; for (const s of dir.split('/')) { d += (d ? '/' : '') + s; if (!(await A.exists(d))) await A.mkdir(d).catch(() => {}); } }
   async keep(path, data, why) { const d = new Date(), stamp = d.toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '-'), to = `${this.safe}/${why}/${stamp} ${path.split('/').pop()}`; await this.mk(this.safe + '/' + why); const A = this.app.vault.adapter; if (typeof data === 'string') await A.write(to, data); else await A.writeBinary(to, data); }
   async backup() {
-    const A = this.app.vault.adapter, day = new Date().toISOString().slice(0, 10), dir = this.safe + '/days/' + day; if (await A.exists(dir + '/' + this.root)) return;
-    for (const f of this.app.vault.getFiles()) if (this.inside(f.path) && ['md', 'canvas', 'base'].includes(f.extension)) { const to = dir + '/' + f.path; await this.mk(to.split('/').slice(0, -1).join('/')); await A.write(to, await this.app.vault.read(f)); }
+    const A = this.app.vault.adapter, d0 = new Date(), day = new Date(d0 - d0.getTimezoneOffset() * 6e4).toISOString().slice(0, 10), dir = this.safe + '/days/' + day, own = this.c.privateRoot(); if (await A.exists(dir + '/' + this.root)) return;
+    for (const f of this.app.vault.getFiles()) if ((this.inside(f.path) || (!this.boss && own !== null && f.path.startsWith(own + '/'))) && ['md', 'canvas', 'base'].includes(f.extension)) { const to = dir + '/' + f.path; await this.mk(to.split('/').slice(0, -1).join('/')); await A.write(to, await this.app.vault.read(f)); }
     const days = (await A.list(this.safe + '/days')).folders.sort(); for (const old of days.slice(0, -7)) await A.rmdir(old, true).catch(() => {});
   }
 
@@ -4675,7 +4676,7 @@ function zoneUtc(day, time, zone) {
 }
 const compact = (d) => d.toISOString().replace(/[-:]|\.\d{3}/g, '');
 class Cal {
-  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; }
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.c = plugin.companion; this.cards = new Set(); }
   get sync() { return this.plugin.sync; }
   next() {
     const fm = this.c.fm(this.c.partyHome()) || {}, day = String(fm.next_session || '').slice(0, 10); if (!/^\d{4}-\d\d-\d\d$/.test(day)) return null; const time = /^\d\d:\d\d$/.test(fm.next_time || '') ? fm.next_time : '', S = this.c.sessions(), n = S.length ? S[S.length - 1].n + 1 : 1;
@@ -4697,16 +4698,49 @@ class Cal {
     if (!this.ready || (!force && !this.on)) return; const e = this.next(), h0 = JSON.stringify(e), was = this.sync.desk.get('cal'); if (!force && was && was.h === h0) return; await this.put(this.ics(e, await this.id(), compact(new Date()))); this.sync.tell('cal', { h: h0 });
   }
   async stop() { await this.put(''); this.sync.tell('cal', null); }
+  // ---------- finding a date: the question lies in the party's room, every person has an answer of their own ----------
+  poll() { const p = this.ready && this.sync.desk.get('poll'); return p && Array.isArray(p.opts) && p.opts.length ? p : null; }
+  get me() { return this.nameOf(this.plugin.settings.userName || ''); }
+  // people may have written the player's name instead of the character's
+  nameOf(n) { const low = (x) => String(x || '').trim().toLowerCase(), pc = this.plugin.features.sharedOf('pc').find((f) => low(f.basename) === low(n) || low(plain((this.c.fm(f) || {}).player)) === low(n)); return pc ? pc.basename : /^(dm|gm)$/i.test(String(n).trim()) ? 'DM' : String(n).trim(); }
+  votes(p) { const R = new Map(); this.sync.desk.forEach((v, k) => { if (v && k.startsWith(`vote:${p.id}:`)) R.set(k.slice(6 + p.id.length), v); }); return R; }
+  vote(p, opt, y) { const k = `vote:${p.id}:${this.me}`, v = { ...(this.sync.desk.get(k) || {}) }; if (v[opt] === y) delete v[opt]; else v[opt] = y; this.sync.tell(k, v); }
+  clearPoll() { const D = this.sync.desk; [...D.keys()].filter((k) => k.startsWith('vote:')).forEach((k) => this.sync.tell(k, null)); this.sync.tell('poll', null); }
+  ask(o) { this.clearPoll(); const id = Math.random().toString(36).slice(2, 9), p = { id, by: this.me, ...o }; this.sync.tell('poll', p); const v = {}; p.opts.forEach((x) => { v[x.id] = 1; }); this.sync.tell(`vote:${id}:${this.me}`, v); } // whoever suggests a day can make it
+  optText(o) { return new Date(o.day + 'T00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + (o.time ? ', ' + o.time : ''); }
+  async take(p, o) { await this.c.setNextSession(o.day, { next_time: o.time || null, next_hours: o.time ? p.hours || 4 : null, next_place: p.place || null, next_zone: o.time ? p.zone : null }); this.clearPoll(); new Notice(`Next session: ${this.optText(o)}`); }
+  // draws the open question and keeps it fresh; empty while nobody asks
+  card(el, inModal) {
+    const box = h('div', 'alk', el); let was = null;
+    const draw = () => {
+      const p = this.poll(), V = p ? this.votes(p) : null, st = JSON.stringify([p, V && [...V], this.me]); if (st === was) return; was = st; box.innerHTML = ''; box.style.display = p ? '' : 'none'; if (!p) return;
+      const pcs = this.plugin.features.sharedOf('pc'), all = [...new Set([...pcs.map((f) => f.basename), 'DM', ...V.keys()])], mine = V.get(this.me) || {}, can = (o) => all.filter((n) => (V.get(n) || {})[o.id] === 1), cant = (o) => all.filter((n) => (V.get(n) || {})[o.id] === 0), best = Math.max(...p.opts.map((o) => can(o).length));
+      const top = h('div', 'alk-top', box); setIco(top, 'calendar-search'); h('b', '', top, 'When can we play?'); h('span', 'alk-by', top, `${p.by} asks`); const x = h('button', 'alk-x', top, 'Close'); x.type = 'button'; x.title = 'Stop asking, without choosing a day'; x.onclick = async () => { if (await confirm(this.app, 'Stop asking?', 'The suggested days and all answers are removed for everybody.', 'Stop asking')) this.clearPoll(); };
+      for (const o of p.opts) {
+        const c = can(o), n = cant(o), r = h('div', 'alk-r' + (c.length === best && best > 1 ? ' is-best' : ''), box), w = h('div', 'alk-w', r); h('b', '', w, this.optText(o)); h('small', '', w, c.length === all.length ? 'Everybody can' : [c.length && 'Can: ' + c.join(', '), n.length && 'Can\'t: ' + n.join(', ')].filter(Boolean).join(' · ') || 'No answers yet');
+        const bs = h('div', 'alk-b', r), b = (ic, y, l) => { const on = mine[o.id] === y, q = h('button', 'alk-v' + (on ? ' is-on' : '') + (y ? '' : ' is-no'), bs); q.type = 'button'; setIco(q, ic); q.title = l; q.setAttribute('aria-label', `${this.optText(o)}: ${l}`); q.setAttribute('aria-pressed', String(on)); q.onclick = (e) => { e.stopPropagation(); this.vote(p, o.id, y); draw(); }; };
+        b('check', 1, 'I can'); b('x', 0, 'I can\'t'); const t = h('button', 'alk-t', bs, 'Take it'); t.type = 'button'; t.title = 'Make this the next session'; t.onclick = async (e) => { e.stopPropagation(); if (c.length < all.length && !(await confirm(this.app, `Play on ${this.optText(o)}?`, `${all.filter((q) => !c.includes(q)).join(', ')} cannot or did not answer yet.`, 'Take it'))) return; await this.take(p, o); if (inModal) inModal(); };
+      }
+      const open = all.filter((n) => !p.opts.some((o) => (V.get(n) || {})[o.id] !== undefined)); if (open.length) h('div', 'alk-open', box, 'No answer yet: ' + open.join(', '));
+    };
+    draw(); const w = () => { if (!box.isConnected && Date.now() - born > 8000) { this.cards.delete(w); return; } draw(); }, born = Date.now(); this.cards.add(w); return () => this.cards.delete(w);
+  }
+  // somebody asked: say it once
+  changed() {
+    this.cards.forEach((w) => w()); const p = this.poll(); if (!p || this.sync.status !== 'live' || !this.plugin.settings.userName) return; const seen = this.app.loadLocalStorage('althas-poll'); if (seen === p.id) return; this.app.saveLocalStorage('althas-poll', p.id); if (p.by === this.me || this.votes(p).has(this.me)) return;
+    const n = new Notice(`${p.by} asks when you can play. Click to answer.`, 15000), e = n.noticeEl || n.messageEl; if (e) e.addEventListener('click', () => new NextModal(this).open());
+  }
   later() { clearTimeout(this._t); this._t = setTimeout(() => this.send().catch((e) => console.warn('Althas calendar', e)), 3000 + Math.random() * 5000); }
-  install() { const p = this.plugin; p.registerEvent(this.app.metadataCache.on('changed', (f) => { if (f.basename === 'Home (Party)' || (this.c.fm(f) || {}).type === 'session') this.later(); })); p.register(() => clearTimeout(this._t)); this.sync.watchers.add(() => { if (this.sync.status === 'live' && !this._once) { this._once = true; this.later(); } }); p.addCommand({ id: 'next-session', name: 'Next session: date and invitation', callback: () => new NextModal(this).open() }); }
+  install() { const p = this.plugin; p.registerEvent(this.app.metadataCache.on('changed', (f) => { if (f.basename === 'Home (Party)' || (this.c.fm(f) || {}).type === 'session') this.later(); })); p.register(() => clearTimeout(this._t)); this.sync.watchers.add(() => { this.changed(); if (this.sync.status === 'live' && !this._once) { this._once = true; this.later(); } }); p.addCommand({ id: 'next-session', name: 'Next session: date and invitation', callback: () => new NextModal(this).open() }); p.addCommand({ id: 'find-date', name: 'Find a date for the next session', checkCallback: (chk) => { if (!chk && this.ready) (this.poll() ? new NextModal(this) : new AskModal(this)).open(); return this.ready; } }); }
 }
 class NextModal extends FormModal {
   constructor(cal) { super(cal.app); this.cal = cal; }
   onOpen() {
-    const c = this.contentEl, C = this.cal, fm = C.c.fm(C.c.partyHome()) || {}; this.modalEl.addClass('ale-modal'); this.titleEl.setText('When do we play next?');
+    const c = this.contentEl, C = this.cal, fm = C.c.fm(C.c.partyHome()) || {}; this.modalEl.addClass('ale-modal'); this.titleEl.setText('When do we play next?'); if (C.poll()) this.off = C.card(c, () => { this.sure = true; this.close(); });
     const r = h('div', 'ale-row', c), day = this.day(r, 'Day', fm.next_session), t = h('input', 'ale-in', this.box(r, 'From')), n = h('input', 'ale-in', this.box(r, 'Hours')); t.type = 'time'; t.value = fm.next_time || ''; n.type = 'number'; n.min = 1; n.max = 24; n.step = 0.5; n.value = Number(fm.next_hours) || 4; const place = this.line(c, 'Where', fm.next_place, 'At Paul\'s, or a link');
     const save = async () => { if (!day()) throw new Error('Pick a day first.'); await C.c.setNextSession(day(), { next_time: t.value || null, next_hours: t.value ? Number(n.value) || 4 : null, next_place: place() || null, next_zone: t.value ? Intl.DateTimeFormat().resolvedOptions().timeZone : null }); }, now = () => { const e = C.next() || { title: 'Daggerheart', about: String(fm.campaign || '') }; return Object.assign(e, { day: day(), time: t.value, hours: Number(n.value) || 4, place: place(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }); };
     const err = h('div', 'ale-err', c), run = (fn) => async () => { err.textContent = ''; try { await fn(); } catch (e) { err.textContent = e.message; } }, act = (p, ic, l, fn, cta) => { const b = h('button', 'alt-action' + (cta ? ' is-primary' : ''), p); b.type = 'button'; setIco(b, ic); h('span', '', b, l); b.onclick = run(fn); return b; };
+    if (C.ready && !C.poll()) { const Q = h('div', 'alk-ask', c); h('span', '', Q, 'Not sure when yet?'); const b = h('button', 'alt-action', Q); b.type = 'button'; setIco(b, 'calendar-search'); h('span', '', b, 'Ask the others'); b.onclick = () => { this.sure = true; this.close(); new AskModal(C).open(); }; }
     const A = h('div', 'ale-part', c); h('h4', '', A, 'Invite everybody'); const mails = this.line(A, '', C.plugin.settings.guests || '', 'paul@…, jonas@…'); h('p', 'ale-soft', A, 'The e-mail addresses stay on this computer. Google Calendar opens with everything filled in, there you press Save and Send.');
     act(h('div', 'alt-actions', A), 'calendar-plus', 'Invite with Google Calendar', async () => { const G = mails().split(/[\s,;]+/).filter(Boolean), bad = G.find((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)); if (bad) throw new Error(`"${bad}" is not an e-mail address.`); await save(); C.plugin.settings.guests = G.join(', '); await C.plugin.saveSettings(); window.open(C.google(now(), G)); });
     const B = h('div', 'ale-part', c), sub = async () => {
@@ -4717,6 +4751,102 @@ class NextModal extends FormModal {
     }; sub().catch(console.error);
     this.foot(save, 'Save', fm.next_session ? [['No date', async () => { await C.c.setNextSession(''); this.close(); }]] : []);
   }
+  onClose() { if (this.off) this.off(); super.onClose(); }
+}
+class AskModal extends FormModal {
+  constructor(cal) { super(cal.app); this.cal = cal; }
+  onOpen() {
+    const c = this.contentEl, C = this.cal, fm = C.c.fm(C.c.partyHome()) || {}, R = []; this.modalEl.addClass('ale-modal'); this.titleEl.setText('Suggest a few days'); h('p', 'ale-soft', c, 'Everybody sees them on the start page and taps what works. Then one of you takes a day, and it is set.');
+    const list = h('div', 'alk-list', c), iso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10), add = (day) => {
+      const r = h('div', 'alk-opt', list), d = h('input', 'ale-in', r), t = h('input', 'ale-in', r), x = h('button', 'alk-del', r), o = { d, t }; d.type = 'date'; d.value = day || ''; d.setAttribute('aria-label', 'Day'); t.type = 'time'; t.value = R.length ? R[R.length - 1].t.value : fm.next_time || ''; t.setAttribute('aria-label', 'From'); x.type = 'button'; setIco(x, 'x'); x.setAttribute('aria-label', 'Remove this day'); x.onclick = () => { R.splice(R.indexOf(o), 1); r.remove(); }; R.push(o); return d;
+    };
+    // the usual weekday, after the last known date
+    const last = /^\d{4}-\d\d-\d\d/.test(fm.next_session || '') ? new Date(String(fm.next_session).slice(0, 10) + 'T00:00') : null, today = new Date(); today.setHours(0, 0, 0, 0); if (last) { const d = new Date(last); do d.setDate(d.getDate() + 7); while (d < today); for (let i = 0; i < 3; i++) { add(iso(d)); d.setDate(d.getDate() + 7); } } else { add(); add(); }
+    const more = h('button', 'ale-chip is-more', c, 'Another day'); more.type = 'button'; more.onclick = () => { const L = R.length && R[R.length - 1].d.value, d = L ? new Date(L + 'T00:00') : null; if (d) d.setDate(d.getDate() + 1); add(d ? iso(d) : '').focus(); };
+    const row = h('div', 'ale-row alk-more', c), n = h('input', 'ale-in', this.box(row, 'Hours')); n.type = 'number'; n.min = 1; n.max = 24; n.step = 0.5; n.value = Number(fm.next_hours) || 4; const place = this.line(row, 'Where', fm.next_place, 'At Paul\'s, or a link');
+    this.foot(async () => {
+      const seen = new Set(), O = R.filter((o) => o.d.value).map((o) => ({ day: o.d.value, time: o.t.value })).filter((o) => { const k = o.day + o.time; return seen.has(k) ? false : seen.add(k); }).sort((a, b) => (a.day + a.time).localeCompare(b.day + b.time)); if (!O.length) throw new Error('Pick at least one day.'); if (O.some((o) => o.day < iso(today))) throw new Error('One of the days is already over.'); if (!C.ready) throw new Error('For this you have to be connected to the party.');
+      if (C.poll() && !(await confirm(this.app, 'Ask again?', `${C.poll().by} is already asking. The days and answers so far would be replaced.`, 'Replace'))) return false;
+      C.ask({ opts: O.map((o, i) => ({ id: 'o' + i, ...o })), hours: Number(n.value) || 4, place: place(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }); new Notice('Asked. The answers appear on the start page.');
+    }, 'Ask the others');
+  }
+}
+
+// ===================== Althas safety copies: look at an older version of a note and bring it back =====================
+// Lines as people read them: cards of a canvas and stored entries of a map or board by their name, everything else as written
+function safeLines(text, ext) {
+  if (ext === 'canvas') { try { const c = JSON.parse(text || '{}'); return (c.nodes || []).map((n) => plain(n.label || n.text || String(n.file || '').split('/').pop() || 'Card').slice(0, 160)).concat((c.edges || []).length ? [`${c.edges.length} lines between cards`] : []); } catch (e) { return ['This canvas cannot be shown here.']; } }
+  return String(text || '').split('\n').map((l) => { if (!/^\s*\{"/.test(l)) return l; try { const o = JSON.parse(l), n = o.label || o.name || o.title || o.text || o.q; return `Entry${typeof n === 'string' && n ? ': ' + plain(n).slice(0, 120) : ''}`; } catch (e) { return 'Entry'; } });
+}
+// now -> old: what comes back (+), what goes away (-), what stays (=)
+function safeDiff(now, old) {
+  let a = 0; while (a < now.length && a < old.length && now[a] === old[a]) a++; let z = 0; while (z < now.length - a && z < old.length - a && now[now.length - 1 - z] === old[old.length - 1 - z]) z++;
+  const N = now.slice(a, now.length - z), O = old.slice(a, old.length - z), out = now.slice(0, a).map((l) => ['=', l]), n = N.length, m = O.length;
+  if (n * m > 6e6) { N.forEach((l) => out.push(['-', l])); O.forEach((l) => out.push(['+', l])); } else {
+    const T = new Uint16Array((n + 1) * (m + 1)), w = m + 1; for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) T[i * w + j] = N[i] === O[j] ? T[(i + 1) * w + j + 1] + 1 : Math.max(T[(i + 1) * w + j], T[i * w + j + 1]);
+    let i = 0, j = 0; while (i < n || j < m) { if (i < n && j < m && N[i] === O[j]) { out.push(['=', N[i]]); i++; j++; } else if (i < n && (j >= m || T[(i + 1) * w + j] >= T[i * w + j + 1])) out.push(['-', N[i++]]); else out.push(['+', O[j++]]); }
+  }
+  return out.concat(now.slice(now.length - z).map((l) => ['=', l]));
+}
+class Safe {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; }
+  get dir() { return this.plugin.sync.safe; }
+  async list(d) { const A = this.app.vault.adapter; return (await A.exists(d)) ? A.list(d) : { files: [], folders: [] }; }
+  // every daily copy: [{ day, files: Map(note path -> where the copy lies) }], newest first
+  async days() {
+    const R = []; for (const d of (await this.list(this.dir + '/days')).folders.sort().reverse()) { const files = new Map(), walk = async (p) => { const l = await this.list(p); l.files.forEach((f) => files.set(f.slice(d.length + 1), f)); for (const x of l.folders) await walk(x); }; await walk(d); R.push({ day: d.split('/').pop(), files }); } return R;
+  }
+  when(day) { const d = new Date(day + 'T00:00'), t = new Date(); t.setHours(0, 0, 0, 0); const n = Math.round((t - d) / 864e5); return n === 0 ? 'Start of today' : n === 1 ? 'Yesterday' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); }
+  async versions(path) {
+    const A = this.app.vault.adapter, name = path.split('/').pop(), V = [];
+    for (const d of await this.days()) { const same = [...d.files.keys()].filter((p) => p.split('/').pop() === name), hit = d.files.has(path) ? path : same.length === 1 ? same[0] : null; if (hit) V.push({ label: this.when(d.day), at: new Date(d.day + 'T00:00').getTime(), file: d.files.get(hit) }); }
+    for (const [why, say] of [['before restore', 'before bringing back'], ['before sync', 'before syncing']]) for (const f of (await this.list(`${this.dir}/${why}`)).files) {
+      const m = f.split('/').pop().match(/^(\d{4}-\d\d-\d\d) (\d\d)-(\d\d)-(\d\d) (.+)$/); if (!m || m[5] !== name) continue; const t = new Date(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`); V.push({ label: t.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ', ' + say, at: t.getTime(), file: f });
+    }
+    V.sort((x, y) => y.at - x.at); const out = []; for (const v of V.slice(0, 30)) { v.text = await A.read(v.file); out.push(v); } return out;
+  }
+  // notes that lie in a copy and nowhere else any more; a renamed or moved note is not gone
+  async gone() {
+    const have = new Set(this.app.vault.getFiles().map((f) => f.name)), G = new Map(); for (const d of await this.days()) for (const [p, file] of d.files) { if (have.has(p.split('/').pop()) || G.has(p)) continue; G.set(p, { path: p, day: d.day, file }); } return [...G.values()];
+  }
+  async back(path, text) {
+    const V = this.app.vault, f = V.getAbstractFileByPath(path);
+    if (f instanceof TFile) { await this.plugin.sync.keep(path, await V.read(f), 'before restore'); await V.process(f, () => text); return f; }
+    const dir = path.split('/').slice(0, -1); for (let i = 1; i <= dir.length; i++) { const p = dir.slice(0, i).join('/'); if (!V.getAbstractFileByPath(p)) await V.createFolder(p).catch(() => {}); } return V.create(path, text);
+  }
+  can(f) { const s = this.plugin.sync, r = this.plugin.companion.privateRoot(); return f instanceof TFile && ['md', 'canvas'].includes(f.extension) && (s.inside(f.path) || (r !== null && f.path.startsWith(r + '/'))); }
+  install() {
+    const p = this.plugin; p.registerEvent(this.app.workspace.on('file-menu', (menu, f) => { if (this.can(f)) menu.addItem((i) => i.setTitle('Older versions').setIcon('history').setSection('info').onClick(() => new VersionsModal(this, f.path).open())); }));
+    p.addCommand({ id: 'older-versions', name: 'Older versions of this note', checkCallback: (chk) => { const f = this.app.workspace.getActiveFile(), ok = this.can(f); if (!chk && ok) new VersionsModal(this, f.path).open(); return ok; } });
+    p.addCommand({ id: 'deleted-notes', name: 'Bring back a deleted note', callback: () => new GoneModal(this).open() });
+    p.registerInterval(window.setInterval(() => { const s = p.sync; if (s && s.on && s.status === 'live') s.backup().catch((e) => console.warn('Althas backup', e)); }, 36e5)); // Obsidian may stay open for days
+  }
+}
+class VersionsModal extends Modal {
+  constructor(safe, path, only) { super(safe.app); this.s = safe; this.path = path; this.only = only; }
+  onOpen() { this.modalEl.addClass('ale-modal', 'als-modal'); this.titleEl.setText(this.path.split('/').pop().replace(/\.\w+$/, '')); h('p', 'ale-soft', this.contentEl, 'Looking …'); this.load().catch((e) => { console.error(e); this.contentEl.empty(); h('p', 'ale-soft', this.contentEl, 'The copies could not be read.'); }); }
+  onClose() { this.contentEl.empty(); }
+  async load() {
+    const c = this.contentEl, S = this.s, V = this.app.vault, f = V.getAbstractFileByPath(this.path), now = f instanceof TFile ? await V.read(f) : null, L = []; let last = now;
+    for (const v of await S.versions(this.path)) if (v.text !== now && v.text !== last) { L.push(v); last = v.text; }
+    c.empty(); if (!L.length) { h('p', 'ale-soft', c, 'There is no older version that differs from this one. Copies are made once a day, on every computer that is connected, and kept for seven days.'); return; }
+    let cur = L[0]; const chips = h('div', 'ale-chips', c), sum = h('p', 'ale-soft als-sum', c), pane = h('div', 'als-pane', c), ext = this.path.split('.').pop();
+    const draw = () => {
+      chips.innerHTML = ''; L.forEach((v) => { const b = h('button', 'ale-chip' + (v === cur ? ' is-on' : ''), chips, v.label); b.type = 'button'; b.onclick = () => { cur = v; draw(); }; });
+      pane.innerHTML = ''; const old = safeLines(cur.text, ext); if (now === null) { sum.textContent = 'This note is deleted at the moment.'; old.forEach((l) => h('div', 'als-l', pane, l || ' ')); return; }
+      const D = safeDiff(safeLines(now, ext), old), n = (k) => D.filter(([x, l]) => x === k && l.trim()).length, li = (k) => `${k} line${k === 1 ? '' : 's'}`, a = n('+'), z = n('-');
+      sum.innerHTML = ''; h('span', 'als-in', sum, li(a) + (a === 1 ? ' comes back' : ' come back')); h('span', '', sum, ' · '); h('span', 'als-out', sum, li(z) + (z === 1 ? ' goes away' : ' go away'));
+      const near = D.map((_, i) => D.slice(Math.max(0, i - 2), i + 3).some(([k]) => k !== '=')); let skip = 0; const gap = () => { if (skip) h('div', 'als-gap', pane, `${li(skip)} the same`); skip = 0; };
+      D.forEach(([k, l], i) => { if (!near[i]) { skip++; return; } gap(); const r = h('div', 'als-l' + (k === '+' ? ' is-in' : k === '-' ? ' is-out' : ''), pane, l || ' '); if (k !== '=') r.setAttribute('aria-label', k === '+' ? 'Comes back' : 'Goes away'); }); gap();
+    };
+    draw(); const foot = h('div', 'ale-foot', c), cp = h('button', '', foot, 'Copy the text'); cp.onclick = async () => { await (window.activeWindow || window).navigator.clipboard.writeText(cur.text); new Notice('Copied. Paste the part you need.'); }; h('span', 'ale-gap', foot); const no = h('button', '', foot, 'Cancel'), ok = h('button', 'mod-cta', foot, 'Bring it back'); no.onclick = () => this.close();
+    ok.onclick = async () => { if (ok.disabled) return; ok.disabled = true; try { const nf = await S.back(this.path, cur.text); this.close(); if (now === null) await this.app.workspace.getLeaf(false).openFile(nf); new Notice(now === null ? 'The note is back.' : 'The older version is back. What was there before is kept under "Older versions".', 8000); } catch (e) { console.error(e); new Notice('That did not work. Nothing was changed.'); ok.disabled = false; } };
+  }
+}
+class GoneModal extends Modal {
+  constructor(safe) { super(safe.app); this.s = safe; }
+  onOpen() { this.modalEl.addClass('ale-modal', 'als-modal'); this.titleEl.setText('Deleted notes'); const c = this.contentEl; h('p', 'ale-soft', c, 'Looking …'); this.s.gone().then((G) => { c.empty(); if (!G.length) { h('p', 'ale-soft', c, 'Nothing has been deleted in the last seven copies.'); return; } h('p', 'ale-soft', c, 'Click a note to read it and to bring it back.'); const l = h('div', 'als-list', c); G.forEach((g) => { const b = h('button', 'als-row', l), P = g.path.split('/'); b.type = 'button'; h('b', '', b, P.pop().replace(/\.md$/, '')); h('small', '', b, `${P.join(' / ')} · last seen: ${this.s.when(g.day).toLowerCase()}`); b.onclick = () => { this.close(); new VersionsModal(this.s, g.path).open(); }; }); }).catch((e) => { console.error(e); c.empty(); h('p', 'ale-soft', c, 'The copies could not be read.'); }); }
+  onClose() { this.contentEl.empty(); }
 }
 
 // ===================== Althas settings =====================
@@ -4752,6 +4882,7 @@ class AlthasMapSettingTab extends PluginSettingTab {
       } catch (e) { store.setDesc(e.message); bar.style.display = 'none'; }
     };
     store.addExtraButton((b) => b.setIcon('refresh-cw').setTooltip('Look again').onClick(() => { asked = false; full(); })).addButton((b) => b.setButtonText('Cloudflare').setTooltip('For whoever set it up: use per day and all details').onClick(() => window.open('https://dash.cloudflare.com/?to=/:account/workers/durable-objects')));
+    new Setting(c).setName('Safety copies').setDesc('Once a day on this computer, for seven days. Older versions of a note are in its menu (three dots at the top right).').addButton((b) => b.setButtonText('Deleted notes').onClick(() => new GoneModal(p.safe).open()));
     const draw = () => { const who = S.on ? S.names() : []; st.setDesc((T[S.status] || T.off) + (S.status === 'live' ? (who.length ? ', together with ' + who.join(', ') : '. Nobody else is here right now') : '') + '.'); store.settingEl.toggle(!!S.config()); if (S.status === 'live') full(); else if (!asked) store.setDesc('Shows up as soon as you are connected.'); }; this.w = draw; S.watchers.add(draw); draw();
     const N = p.cal.next(); new Setting(c).setName('Next session').setDesc((N ? new Date(N.day + 'T00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + (N.time ? ', ' + N.time : '') : 'No date yet') + '. Invitations and the calendar to subscribe to are in here, too.').addButton((b) => b.setButtonText(N ? 'Change' : 'Set').onClick(() => new NextModal(p.cal).open()));
 

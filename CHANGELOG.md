@@ -1,5 +1,10 @@
 # What is new
 
+## 1.17.0
+- Older versions: in the menu of a note (three dots). See what changed, bring a version back, or copy a part of it. Deleted notes can be brought back too (settings, Safety copies).
+- Find a date: click the next session on the start page, then Ask the others. Everybody taps what works, and one click makes it the next session.
+- Your own private notes are part of the daily safety copy.
+
 ## 1.16.0
 - The start page needs far less of your computer: the burning banners are cheaper to draw and rest while you use another program.
 - Page headers can no longer show up twice, or stay behind from the page before.

@@ -31,6 +31,7 @@ class AlthasMapSettingTab extends PluginSettingTab {
       } catch (e) { store.setDesc(e.message); bar.style.display = 'none'; }
     };
     store.addExtraButton((b) => b.setIcon('refresh-cw').setTooltip('Look again').onClick(() => { asked = false; full(); })).addButton((b) => b.setButtonText('Cloudflare').setTooltip('For whoever set it up: use per day and all details').onClick(() => window.open('https://dash.cloudflare.com/?to=/:account/workers/durable-objects')));
+    new Setting(c).setName('Safety copies').setDesc('Once a day on this computer, for seven days. Older versions of a note are in its menu (three dots at the top right).').addButton((b) => b.setButtonText('Deleted notes').onClick(() => new GoneModal(p.safe).open()));
     const draw = () => { const who = S.on ? S.names() : []; st.setDesc((T[S.status] || T.off) + (S.status === 'live' ? (who.length ? ', together with ' + who.join(', ') : '. Nobody else is here right now') : '') + '.'); store.settingEl.toggle(!!S.config()); if (S.status === 'live') full(); else if (!asked) store.setDesc('Shows up as soon as you are connected.'); }; this.w = draw; S.watchers.add(draw); draw();
     const N = p.cal.next(); new Setting(c).setName('Next session').setDesc((N ? new Date(N.day + 'T00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + (N.time ? ', ' + N.time : '') : 'No date yet') + '. Invitations and the calendar to subscribe to are in here, too.').addButton((b) => b.setButtonText(N ? 'Change' : 'Set').onClick(() => new NextModal(p.cal).open()));
 

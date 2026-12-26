@@ -470,6 +470,7 @@ class Companion {
     const cfg = {}; source.split('\n').forEach((l) => { const m = l.match(/^\s*([\w-]+)\s*:\s*(.+?)\s*$/); if (m) cfg[m[1].toLowerCase()] = m[2]; });
     const want = (cfg.show || 'next, today, sessions, quests, questions, npcs').split(/[,\s]+/).filter(Boolean);
     const box = h('div', 'alt-stats', el);
+    if (want.includes('next') && this.plugin.cal) this.plugin.cal.card(el);
     const render = () => {
       box.empty();
       const all = this.files().filter((f) => !this.isTemplate(f));

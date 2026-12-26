@@ -356,8 +356,8 @@ class Sync {
   async mk(dir) { const A = this.app.vault.adapter; let d = ''; for (const s of dir.split('/')) { d += (d ? '/' : '') + s; if (!(await A.exists(d))) await A.mkdir(d).catch(() => {}); } }
   async keep(path, data, why) { const d = new Date(), stamp = d.toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '-'), to = `${this.safe}/${why}/${stamp} ${path.split('/').pop()}`; await this.mk(this.safe + '/' + why); const A = this.app.vault.adapter; if (typeof data === 'string') await A.write(to, data); else await A.writeBinary(to, data); }
   async backup() {
-    const A = this.app.vault.adapter, day = new Date().toISOString().slice(0, 10), dir = this.safe + '/days/' + day; if (await A.exists(dir + '/' + this.root)) return;
-    for (const f of this.app.vault.getFiles()) if (this.inside(f.path) && ['md', 'canvas', 'base'].includes(f.extension)) { const to = dir + '/' + f.path; await this.mk(to.split('/').slice(0, -1).join('/')); await A.write(to, await this.app.vault.read(f)); }
+    const A = this.app.vault.adapter, d0 = new Date(), day = new Date(d0 - d0.getTimezoneOffset() * 6e4).toISOString().slice(0, 10), dir = this.safe + '/days/' + day, own = this.c.privateRoot(); if (await A.exists(dir + '/' + this.root)) return;
+    for (const f of this.app.vault.getFiles()) if ((this.inside(f.path) || (!this.boss && own !== null && f.path.startsWith(own + '/'))) && ['md', 'canvas', 'base'].includes(f.extension)) { const to = dir + '/' + f.path; await this.mk(to.split('/').slice(0, -1).join('/')); await A.write(to, await this.app.vault.read(f)); }
     const days = (await A.list(this.safe + '/days')).folders.sort(); for (const old of days.slice(0, -7)) await A.rmdir(old, true).catch(() => {});
   }
 
