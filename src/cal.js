@@ -31,7 +31,7 @@ class Cal {
   }
   async stop() { await this.put(''); this.sync.tell('cal', null); }
   // ---------- finding a date: the question lies in the party's room, every person has an answer of their own ----------
-  poll() { const p = this.ready && this.sync.desk.get('poll'); return p && Array.isArray(p.opts) && p.opts.length ? p : null; }
+  poll() { const p = this.ready && this.sync.desk.get('poll'); if (!p || !Array.isArray(p.opts)) return null; const n = new Date(), day = new Date(n - n.getTimezoneOffset() * 6e4).toISOString().slice(0, 10), opts = p.opts.filter((o) => o.day >= day); return opts.length ? { ...p, opts } : null; }
   get me() { return this.nameOf(this.plugin.settings.userName || ''); }
   // people may have written the player's name instead of the character's
   nameOf(n) { const low = (x) => String(x || '').trim().toLowerCase(), pc = this.plugin.features.sharedOf('pc').find((f) => low(f.basename) === low(n) || low(plain((this.c.fm(f) || {}).player)) === low(n)); return pc ? pc.basename : /^(dm|gm)$/i.test(String(n).trim()) ? 'DM' : String(n).trim(); }

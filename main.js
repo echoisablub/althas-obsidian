@@ -3928,10 +3928,41 @@ function parseInvite(s) {
   const m = /(https?:\/\/[^\s#]+?)\/?#([A-Za-z0-9_-]{43})(?:~([A-Za-z0-9_-]+))?(?![A-Za-z0-9_~-])/.exec(String(s || '')); if (!m) return null; const o = { host: m[1], secret: m[2] };
   if (m[3]) { try { const [k, n, f] = JSON.parse(new TextDecoder().decode(syncUnb64(m[3]))); if (!/^[A-Za-z0-9_-]{43}$/.test(k) || !n) return null; o.dev = { k, n: String(n), f: safeName(f || n) }; } catch (e) { return null; } } return o;
 }
+// A property and a stored entry (map, board, bets) only make sense as a whole. If two people change the same one in the same moment, letters
+// would mix ("2026" and "2026" become "22002266"). So these lines are swapped as a whole; then one of the two lines is left over, see syncTidy.
+function syncLines(now, next) {
+  const cut = (t) => t.match(/[^\n]*\n|[^\n]+$/g) || [], A = cut(now), B = cut(next), ids = new Map(), code = (l) => { let k = ids.get(l); if (!k) { k = ids.size + 1; if (k >= 0xd800) k += 0x800; ids.set(l, k); } return k; };
+  const enc = (L) => { let o = ''; for (const l of L) { const k = code(l); if (k > 0xfffe) return null; o += String.fromCharCode(k); } return o; }, a = enc(A), b = enc(B); if (a === null || b === null) return null;
+  const top = (L) => { if (L[0] !== '---\n') return 0; const e = L.findIndex((l, i) => i && /^---\s*$/.test(l)); return e < 0 ? 0 : e; }, ta = top(A), tb = top(B), whole = (l, i, t) => l.endsWith('\n') && ((i > 0 && i < t) || /^\s*\{"/.test(l));
+  const out = [], put = (d, i, dw, iw) => { if (d === i) { if (d) out.push([0, d]); } else if (dw || iw) { if (d) out.push([-1, d]); if (i) out.push([1, i]); } else out.push(...fastDiff(d, i)); };
+  const D = fastDiff(a, b); let i = 0, j = 0;
+  for (let k = 0; k < D.length; k++) {
+    const n = D[k][1].length; if (D[k][0] === 0) { out.push([0, A.slice(i, i + n).join('')]); i += n; j += n; continue; }
+    let x = 0, y = 0; while (k < D.length && D[k][0] !== 0) { if (D[k][0] === -1) x += D[k][1].length; else y += D[k][1].length; k++; } k--;
+    const o = A.slice(i, i + x), w = B.slice(j, j + y), ow = o.map((l, q) => whole(l, i + q, ta)), ww = w.map((l, q) => whole(l, j + q, tb));
+    if (x === y && (ow.some(Boolean) || ww.some(Boolean))) o.forEach((l, q) => put(l, w[q], ow[q], ww[q])); else put(o.join(''), w.join(''), ow.some(Boolean), ww.some(Boolean)); i += x; j += y;
+  }
+  return out;
+}
+// Takes away what is left over when two people changed the same line at once. It only ever deletes, and everybody's computer picks the same line,
+// so it does no harm when several do it together. Lists keep the names of both.
+function syncTidy(doc) {
+  const t = syncText(doc), text = t.toString(), cut = [], end = text.startsWith('---\n') ? text.indexOf('\n---', 3) : -1;
+  if (end > 0) {
+    const K = new Map(); let cur = null, at = 4; for (const l of text.slice(4, end + 1).match(/[^\n]*\n/g) || []) { const m = l.match(/^([^\s#'"-][^:]*):(?:\s|$)/), L = { a: at, b: at + l.length, s: l.trim() }; at = L.b; if (m) { cur = { a: L.a, b: L.b, key: L, items: [] }; if (!K.has(m[1])) K.set(m[1], []); K.get(m[1]).push(cur); } else if (cur) { cur.b = L.b; cur.items.push(L); } }
+    for (const all of K.values()) {
+      const lists = all.filter((x) => x.items.length && x.items.every((l) => l.s.startsWith('- '))), keep = lists[0] || all[all.length - 1], seen = new Set();
+      if (all.length > 1) { let e = keep.b; for (const x of all) { if (x === keep) continue; if (lists.includes(x) && x.a === e) { cut.push([x.key.a, x.key.b]); keep.items.push(...x.items); e = x.b; } else cut.push([x.a, x.b]); } }
+      if (lists.length) for (const l of keep.items) { if (seen.has(l.s)) cut.push([l.a, l.b]); seen.add(l.s); }
+    }
+  }
+  const re = /^([ \t>]*(?:[-*+]|\d+[.)]) \[)([xX /-]{2,4})\]/gm; let m; while ((m = re.exec(text))) cut.push([m.index + m[1].length + 1, m.index + m[1].length + m[2].length]);
+  if (!cut.length) return false; cut.sort((x, y) => y[0] - x[0]); doc.transact(() => { for (const [a, b] of cut) t.delete(a, b - a); }, 'tidy'); return true;
+}
 // Turns the text into `next` with the smallest possible edits
 function syncApplyDiff(doc, next, origin) {
-  const t = syncText(doc), now = t.toString(); if (now === next) return false;
-  doc.transact(() => { let i = 0; for (const [op, s] of fastDiff(now, next)) { if (op === 0) i += s.length; else if (op === -1) t.delete(i, s.length); else { t.insert(i, s); i += s.length; } } }, origin); return true;
+  const t = syncText(doc), now = t.toString(); if (now === next) return false; const D = (origin === 'x' && (now.startsWith('---\n') || next.startsWith('---\n') || now.includes('\n{"')) && syncLines(now, next)) || fastDiff(now, next);
+  doc.transact(() => { let i = 0; for (const [op, s] of D) { if (op === 0) i += s.length; else if (op === -1) t.delete(i, s.length); else { t.insert(i, s); i += s.length; } } }, origin); return true;
 }
 
 // Repeats on `doc` what was typed between `before` and `after`, even if the text there has moved on
@@ -4052,7 +4083,7 @@ class Sync {
     const { h, body } = syncUnpack(buf);
     if (h.t === 'u') {
       const r = this.rec(h.doc), data = await this.crypto.open(body, h.doc); await this.calm(r);
-      Yjs.applyUpdate(r.doc, data, 'remote'); r.got = true; r.n++; if (h.seq > this.seq) this.seq = h.seq; this.touch(r);
+      Yjs.applyUpdate(r.doc, data, 'remote'); r.got = true; r.n++; if (r.id !== 'meta') { r.odd = true; if (this.status === 'live') this.straighten(400); } if (h.seq > this.seq) this.seq = h.seq; this.touch(r);
     } else if (h.t === 'ack') {
       if (h.seq > this.seq) this.seq = h.seq; const s = this.inflight.get(h.n); this.inflight.delete(h.n); if (!s) return; const r = s.r; r.n++;
       if (r.last === h.n && !r.pend.length) { r.dirty = false; this.touch(r); } if (r.n >= SYNC_SNAP) this.snapshot(r);
@@ -4060,10 +4091,12 @@ class Sync {
     else if (h.t === 'ready') {
       this.ready = true; this.tries = 0; this.inflight = new Map(); const c = this.config(); if (c && c.claim) { delete c.claim; this.setConfig(c); }
       this.say('busy'); await this.job(() => this.reconcile(true)); for (const r of this.recs.values()) if (r.dirty) this.push(r, syncState(r.doc));
-      await this.out; if (this.ready) this.say('live'); this.sendHere(true); this.later('backup', 5000, () => this.backup()); this.later('tidy', 90000, () => this.tidyUp().catch((x) => console.warn('Althas sync', x))); if (this.boss) this.boss.announce(this); else this.later('desk', 300, () => this.deskWork().catch((e) => console.error('Althas sync', e)));
+      await this.out; if (this.ready) this.say('live'); this.straighten(1500); this.sendHere(true); this.later('backup', 5000, () => this.backup()); this.later('tidy', 90000, () => this.tidyUp().catch((x) => console.warn('Althas sync', x))); if (this.boss) this.boss.announce(this); else this.later('desk', 300, () => this.deskWork().catch((e) => console.error('Althas sync', e)));
     } else if (h.t === 'here') { const p = JSON.parse(new TextDecoder().decode(await this.crypto.open(body, 'here'))), fresh = !this.people.has(p.id); if (p.bye) this.people.delete(p.id); else this.people.set(p.id, { ...p, at: Date.now() }); if (fresh && !p.bye) this.sendHere(true); if (!this.boss && this.isMe(p)) this.later('twin', 1500, () => this.twin()); this.showCursors(); this.watchers.forEach((w) => w()); }
     else if (h.t === 'error') console.error('Althas sync: storage says', h.text);
   }
+  // only while connected: in the middle of catching up, the notes are not complete yet
+  straighten(ms) { this.later('odd', ms, () => { if (!this.ready || this.status !== 'live') return; for (const r of this.recs.values()) if (r.odd) { r.odd = false; try { syncTidy(r.doc); } catch (e) { console.error('Althas sync', e); } } }); }
   flush(r) { if (!r.pend.length) return; if (!this.ready) return; const u = r.pend.length === 1 ? r.pend[0] : Yjs.mergeUpdates(r.pend); r.pend = []; this.push(r, u); }
   push(r, u) {
     r.pend = r.pend.filter(() => false); const n = ++this.sentN; r.last = n; const ws = this.ws; this.inflight.set(n, { r });
@@ -4699,7 +4732,7 @@ class Cal {
   }
   async stop() { await this.put(''); this.sync.tell('cal', null); }
   // ---------- finding a date: the question lies in the party's room, every person has an answer of their own ----------
-  poll() { const p = this.ready && this.sync.desk.get('poll'); return p && Array.isArray(p.opts) && p.opts.length ? p : null; }
+  poll() { const p = this.ready && this.sync.desk.get('poll'); if (!p || !Array.isArray(p.opts)) return null; const n = new Date(), day = new Date(n - n.getTimezoneOffset() * 6e4).toISOString().slice(0, 10), opts = p.opts.filter((o) => o.day >= day); return opts.length ? { ...p, opts } : null; }
   get me() { return this.nameOf(this.plugin.settings.userName || ''); }
   // people may have written the player's name instead of the character's
   nameOf(n) { const low = (x) => String(x || '').trim().toLowerCase(), pc = this.plugin.features.sharedOf('pc').find((f) => low(f.basename) === low(n) || low(plain((this.c.fm(f) || {}).player)) === low(n)); return pc ? pc.basename : /^(dm|gm)$/i.test(String(n).trim()) ? 'DM' : String(n).trim(); }
@@ -4839,7 +4872,7 @@ class VersionsModal extends Modal {
       const near = D.map((_, i) => D.slice(Math.max(0, i - 2), i + 3).some(([k]) => k !== '=')); let skip = 0; const gap = () => { if (skip) h('div', 'als-gap', pane, `${li(skip)} the same`); skip = 0; };
       D.forEach(([k, l], i) => { if (!near[i]) { skip++; return; } gap(); const r = h('div', 'als-l' + (k === '+' ? ' is-in' : k === '-' ? ' is-out' : ''), pane, l || ' '); if (k !== '=') r.setAttribute('aria-label', k === '+' ? 'Comes back' : 'Goes away'); }); gap();
     };
-    draw(); const foot = h('div', 'ale-foot', c), cp = h('button', '', foot, 'Copy the text'); cp.onclick = async () => { await (window.activeWindow || window).navigator.clipboard.writeText(cur.text); new Notice('Copied. Paste the part you need.'); }; h('span', 'ale-gap', foot); const no = h('button', '', foot, 'Cancel'), ok = h('button', 'mod-cta', foot, 'Bring it back'); no.onclick = () => this.close();
+    draw(); const foot = h('div', 'ale-foot', c), cp = h('button', '', foot, 'Copy text'); cp.onclick = async () => { await (window.activeWindow || window).navigator.clipboard.writeText(cur.text); new Notice('Copied. Paste the part you need.'); }; h('span', 'ale-gap', foot); const no = h('button', '', foot, 'Cancel'), ok = h('button', 'mod-cta', foot, 'Bring it back'); no.onclick = () => this.close();
     ok.onclick = async () => { if (ok.disabled) return; ok.disabled = true; try { const nf = await S.back(this.path, cur.text); this.close(); if (now === null) await this.app.workspace.getLeaf(false).openFile(nf); new Notice(now === null ? 'The note is back.' : 'The older version is back. What was there before is kept under "Older versions".', 8000); } catch (e) { console.error(e); new Notice('That did not work. Nothing was changed.'); ok.disabled = false; } };
   }
 }
@@ -4915,4 +4948,4 @@ class AlthasMapSettingTab extends PluginSettingTab {
 }
 
 module.exports = AlthasMapPlugin;
-module.exports._test = { secGet, secSet, quoteParse, quoteLine, zoneUtc, Cal, parseData, serialize, writeBlock, ensureDefaults, MapView, fmtDate, Companion, FinishModal, DateModal, KindModal, Features, More, Table, Lists, Frame, Web, Persona, Mood, Scheme, Tidy, Briefs, QuickModal, Sync, SyncModal, ShareModal, parseInvite, syncApplyDiff, addUnder, ttsTile, ttsObj, ttsBanner, ttsScribe, ttsLetter, ttsImage, TTS_BASE, LUA_LETTER, LUA_SCRIBE, CHAR_ICONS, PosterModal, SellModal };
+module.exports._test = { secGet, secSet, quoteParse, quoteLine, zoneUtc, Cal, parseData, serialize, writeBlock, ensureDefaults, MapView, fmtDate, Companion, FinishModal, DateModal, KindModal, Features, More, Table, Lists, Frame, Web, Persona, Mood, Scheme, Tidy, Briefs, QuickModal, Sync, SyncModal, ShareModal, parseInvite, syncApplyDiff, syncLines, syncTidy, syncText, Yjs, addUnder, ttsTile, ttsObj, ttsBanner, ttsScribe, ttsLetter, ttsImage, TTS_BASE, LUA_LETTER, LUA_SCRIBE, CHAR_ICONS, PosterModal, SellModal };
